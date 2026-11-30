@@ -77,7 +77,12 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	// handling, so no configured alias key is ever shadowed, and it applies only
 	// in front of a Gemini identity: stripping it elsewhere would let
 	// google/gpt-... or google/kimi/... pass as a legacy identity.
-	expanded, _ = stripGoogleGeminiWrapper(expanded)
+	// After the strip the bare name goes through the same lookups again, so an
+	// alias keyed on the unwrapped name applies to the wrapped form too. The
+	// stripped name starts with gemini-, so it cannot be stripped a second time.
+	if rest, wrapped := stripGoogleGeminiWrapper(expanded); wrapped {
+		return r.CanonicalModelIdentity(rest)
+	}
 	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") || strings.HasPrefix(expanded, "gemini-") {
 		return expanded, nil
 	}

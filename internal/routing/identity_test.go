@@ -321,3 +321,33 @@ func TestConfiguredGoogleWrappedAliasWinsForDatedInput(t *testing.T) {
 		}
 	}
 }
+
+func TestAliasKeyedOnUnwrappedGeminiNameAppliesToWrappedForms(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "claude-opus-5"
+	for _, in := range []string{
+		"gemini-4-neon-preview",
+		"google/gemini-4-neon-preview",
+		"google:gemini-4-neon-preview",
+		"google/gemini-4-neon-preview-20261101",
+		"google:gemini-4-neon-preview-2026-11-01",
+	} {
+		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+		if err != nil || id != "claude-opus-5" {
+			t.Fatalf("%q: got %q err %v, want claude-opus-5", in, id, err)
+		}
+	}
+}
+
+func TestAliasKeyedOnUnwrappedGeminiNameResolvesWrappedFormToSameTarget(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "gemini-4-neon"
+	want, err := NewResolver(cfg).CanonicalModelIdentity("gemini-4-neon-preview")
+	if err != nil || want != "gemini-4-neon" {
+		t.Fatalf("unwrapped: got %q err %v", want, err)
+	}
+	got, err := NewResolver(cfg).CanonicalModelIdentity("google/gemini-4-neon-preview")
+	if err != nil || got != want {
+		t.Fatalf("wrapped: got %q err %v, want %q", got, err, want)
+	}
+}
