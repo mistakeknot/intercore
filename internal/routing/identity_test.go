@@ -640,3 +640,102 @@ func TestDatedWrappedProfileMatchesUndatedWrappedAliasProducer(t *testing.T) {
 		}
 	}
 }
+
+// Two plain keys that spell one snapshot date differently and end at different
+// models make that snapshot an error, whichever spelling is used; a chain that
+// converges (the legacy form) stays legal.
+func TestPlainDateSpellingsEndingAtDifferentModelsRefuseTheSnapshot(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-20261101"] = "gemini-4-neon"
+	cfg.Dispatch.ModelAliases["gemini-4-neon-2026-11-01"] = "claude-opus-5"
+	r := NewResolver(cfg)
+	for _, in := range []string{"gemini-4-neon-20261101", "gemini-4-neon-2026-11-01", "google:gemini-4-neon-2026-11-01", "google/gemini-4-neon-20261101[1m]"} {
+		if id, err := r.CanonicalModelIdentity(in); err == nil {
+			t.Fatalf("%q resolved to %q although its two date spellings end at different models", in, id)
+		}
+	}
+	if id, err := r.CanonicalModelIdentity("claude-opus-5"); err != nil || id != "claude-opus-5" {
+		t.Fatalf("unrelated name: %q err %v", id, err)
+	}
+	// The same two keys through a chain that ends at one model are fine.
+	cfg.Dispatch.ModelAliases["gemini-4-neon-20261101"] = "gemini-4-neon-2026-11-01"
+	cfg.Dispatch.ModelAliases["gemini-4-neon-2026-11-01"] = "gemini-4-neon"
+	for _, in := range []string{"gemini-4-neon-20261101", "gemini-4-neon-2026-11-01"} {
+		if id, err := NewResolver(cfg).CanonicalModelIdentity(in); err != nil || id != "gemini-4-neon" {
+			t.Fatalf("converging chain %q: got %q err %v", in, id, err)
+		}
+	}
+}
+
+// A pin written as one date format pointing at the same snapshot in the other
+// format is a legacy setting the base accepted; it must not become a cycle.
+func TestSnapshotPinToItsOwnOtherDateSpellingResolves(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-sol-20261101"] = "gpt-6-sol-2026-11-01"
+	r := NewResolver(cfg)
+	for _, in := range []string{"gpt-6-sol-20261101", "gpt-6-sol-2026-11-01", "openai/gpt-6-sol-2026-11-01"} {
+		if id, err := r.CanonicalModelIdentity(in); err != nil || id != "gpt-6-sol" {
+			t.Fatalf("%q: got %q err %v, want gpt-6-sol", in, id, err)
+		}
+	}
+	cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "codex", Model: "gpt-6-sol-20261101", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := candidateByRef(got, "sol")
+	if !ok || c.Profile.Model != "gpt-6-sol-2026-11-01" || c.Profile.ModelIdentity != "gpt-6-sol" {
+		t.Fatalf("pinned profile: %#v ok=%v", c.Profile, ok)
+	}
+	// A real self-cycle is still a cycle.
+	cfg.Dispatch.ModelAliases["gpt-6-sol-20261101"] = "gpt-6-sol-20261101"
+	if id, err := NewResolver(cfg).CanonicalModelIdentity("gpt-6-sol-20261101"); err == nil {
+		t.Fatalf("self-alias resolved to %q", id)
+	}
+}
+
+// A context suffix written before the snapshot date is the same decoration as
+// one written after it: both spellings follow a snapshot alias, and neither
+// can be used to step around it.
+func TestContextSuffixBeforeTheDateFollowsTheSnapshotAlias(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-20261101"] = "claude-opus-5"
+	r := NewResolver(cfg)
+	for _, in := range []string{
+		"google/gemini-4-neon-20261101[1m]", "google/gemini-4-neon[1m]-20261101", "google:gemini-4-neon[200k]-2026-11-01",
+		"gemini-4-neon[1m]-20261101[200k]",
+	} {
+		if id, err := r.CanonicalModelIdentity(in); err != nil || id != "claude-opus-5" {
+			t.Fatalf("%q: got %q err %v, want the alias target claude-opus-5", in, id, err)
+		}
+	}
+	// Without an alias the same spellings are the plain model.
+	for _, in := range []string{"gemini-4-neon[1m]-20261101", "google/gemini-4-neon[200k]-2026-11-01"} {
+		if id, err := NewResolver(crossLabConfig()).CanonicalModelIdentity(in); err != nil || id != "gemini-4-neon" {
+			t.Fatalf("%q: got %q err %v, want gemini-4-neon", in, id, err)
+		}
+	}
+}
+
+// A Gemini producer drops every Google seat and keeps the other labs in policy
+// order; a Claude producer keeps the Google seat, behind the frontier seat of
+// another lab.
+func TestGeminiProducerKeepsDistinctGeminiSeatBehindOtherLab(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"flash", "sol"}}
+	cfg.Dispatch.Tiers["flash"] = DispatchProfile{Backend: "acp", Model: "gemini-4-flash", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := refsOf(got); !slices.Equal(refs, []string{"opus", "sol"}) {
+		t.Fatalf("Gemini producer order %v, want [opus sol]", refs)
+	}
+	got, err = NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := refsOf(got); !slices.Equal(refs, []string{"sol", "flash"}) {
+		t.Fatalf("Claude producer order %v, want [sol flash]: the other lab's frontier seat first, the Google seat kept", refs)
+	}
+}

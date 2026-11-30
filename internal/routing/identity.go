@@ -52,8 +52,20 @@ func stripModelDecoration(model string) string {
 	for _, suffix := range []string{"[1m]", "[200k]"} {
 		model = strings.TrimSuffix(model, suffix)
 	}
+	// A context suffix written before the snapshot date (name[1m]-20261101) is
+	// the same decoration in another place; leaving it there would hide the
+	// dated name from every alias keyed on it.
+	for {
+		folded := contextBeforeDate.ReplaceAllString(model, "$1")
+		if folded == model {
+			break
+		}
+		model = folded
+	}
 	return model
 }
+
+var contextBeforeDate = regexp.MustCompile(`\[(?:1m|200k)\]((?:-[0-9]{4}-[0-9]{2}-[0-9]{2}|-[0-9]{8})$)`)
 
 var dashedSnapshot = regexp.MustCompile(`-([0-9]{4})-([0-9]{2})-([0-9]{2})$`)
 
@@ -125,7 +137,51 @@ func (r *Resolver) aliasTable() aliasLookup {
 		}
 		table.groups[group] = entry
 	}
+	// Two plain keys can spell one snapshot date differently (20261101 and
+	// 2026-11-01). A chain through both is the legacy form and stays legal, but
+	// the two spellings must end at the same model: otherwise one snapshot is
+	// two models, possibly from two labs.
+	for group, entry := range table.groups {
+		if entry.ambiguous != "" {
+			continue
+		}
+		finals := map[string]string{} // final model -> a plain key that reaches it
+		for name := range table.exact {
+			if aliasKey(name) != group {
+				continue
+			}
+			if final, ok := table.exactChain(name); ok {
+				finals[final] = name
+			}
+		}
+		if len(finals) > 1 {
+			keys := slices.Sorted(maps.Keys(finals))
+			entry.ambiguous = fmt.Sprintf("ambiguous dispatch model aliases for %q: %q and %q resolve to different models", group, finals[keys[0]], finals[keys[1]])
+			table.groups[group] = entry
+		}
+	}
 	return table
+}
+
+// exactChain follows plain keys as written from name to the model no plain key
+// claims. A cycle or an empty target reports false: expand reports those when
+// the name is actually resolved.
+func (t aliasLookup) exactChain(name string) (string, bool) {
+	seen := map[string]bool{}
+	for {
+		if seen[name] {
+			return "", false
+		}
+		seen[name] = true
+		next, ok := t.exact[name]
+		if !ok {
+			return name, true
+		}
+		if next == "" {
+			return "", false
+		}
+		name = next
+	}
 }
 
 func (t aliasLookup) lookup(name string) (string, bool, error) {
@@ -140,8 +196,12 @@ func (t aliasLookup) lookup(name string) (string, bool, error) {
 		return target, true, nil
 	}
 	// No key spells this name, but a plain key spells the same snapshot date the
-	// other way. Only the two date formats can reach here, so all of the group's
-	// plain keys carry the same spelling and agree.
+	// other way. A target that is only this snapshot under its other date
+	// spelling (a pin written as one format pointing at the other) names no
+	// other model, so the name has no alias, as it had none before date folding.
+	if aliasKey(group.target) == aliasKey(name) {
+		return "", false, nil
+	}
 	return group.target, true, nil
 }
 
