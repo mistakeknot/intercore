@@ -23,14 +23,6 @@ func stripModelDecoration(model string) string {
 			model = strings.TrimPrefix(model, provider+"/")
 			model = strings.TrimPrefix(model, provider+":")
 		}
-		// A google wrapper is only meaningful around a Gemini identity; stripping
-		// it elsewhere would let google/gpt-... or google/kimi/... pass as a
-		// legacy identity and would shadow a configured "google/..." alias key.
-		for _, wrapper := range []string{"google/", "google:"} {
-			if rest, ok := strings.CutPrefix(model, wrapper); ok && strings.HasPrefix(rest, "gemini-") {
-				model = rest
-			}
-		}
 		if model == previous {
 			break
 		}
@@ -39,6 +31,15 @@ func stripModelDecoration(model string) string {
 		model = strings.TrimSuffix(model, suffix)
 	}
 	return model
+}
+
+func stripGoogleGeminiWrapper(model string) (string, bool) {
+	for _, wrapper := range []string{"google/", "google:"} {
+		if rest, ok := strings.CutPrefix(model, wrapper); ok && strings.HasPrefix(rest, "gemini-") {
+			return rest, true
+		}
+	}
+	return model, false
 }
 
 func (r *Resolver) expandModelAlias(model string) (string, error) {
@@ -51,6 +52,14 @@ func (r *Resolver) expandModelAlias(model string) (string, error) {
 		seen[model] = true
 		next, ok := r.cfg.Dispatch.ModelAliases[model]
 		if !ok {
+			// A configured alias key wins over wrapper stripping, so a google/
+			// wrapper is removed only after the lookup misses, and only in front
+			// of a Gemini identity: stripping it elsewhere would let
+			// google/gpt-... or google/kimi/... pass as a legacy identity.
+			if rest, wrapped := stripGoogleGeminiWrapper(model); wrapped {
+				model = rest
+				continue
+			}
 			return model, nil
 		}
 		model = stripModelDecoration(next)

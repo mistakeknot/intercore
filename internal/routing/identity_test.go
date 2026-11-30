@@ -297,3 +297,14 @@ func TestGeminiProducerKeepsDistinctGeminiSeatBehindOtherLab(t *testing.T) {
 		t.Fatalf("order %v, want %v (distinct Gemini seat must trail the other lab)", refs, want)
 	}
 }
+
+// A configured alias keyed on a wrapped Gemini name keeps resolving through the
+// alias; wrapper stripping happens only after the alias lookup misses.
+func TestConfiguredGoogleWrappedAliasWinsOverWrapperStripping(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "claude-opus-5"
+	id, err := NewResolver(cfg).CanonicalModelIdentity("google/gemini-4-neon-preview")
+	if err != nil || id != "claude-opus-5" {
+		t.Fatalf("got %q err %v, want the configured alias target claude-opus-5", id, err)
+	}
+}
