@@ -2,6 +2,7 @@ package routing
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,26 @@ type ExcludedDispatchCandidate struct {
 
 var snapshotSuffix = regexp.MustCompile(`-(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})$`)
 
+var googleWrappers = []string{"google/", "google:"}
+
+// stripGoogleWrapper removes one leading google/ or google: wrapper, but only
+// when a gemini- name follows directly. Stripping it elsewhere would let
+// google/gpt-... or google/kimi/... pass as a legacy identity, and a repeated
+// wrapper is not a real spelling, so both keep failing closed.
+func stripGoogleWrapper(model string) (string, bool) {
+	for _, wrapper := range googleWrappers {
+		if rest, ok := strings.CutPrefix(model, wrapper); ok && strings.HasPrefix(rest, "gemini-") {
+			return rest, true
+		}
+	}
+	return model, false
+}
+
+// stripModelDecoration is the one normalisation every model name goes through
+// before any alias lookup: it lowercases, drops provider wrappers (including
+// the google wrapper in front of a Gemini name) and context-window suffixes.
+// Alias keys and targets are normalised the same way, so every spelling of a
+// name reaches the same alias.
 func stripModelDecoration(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
 	for {
@@ -23,6 +44,7 @@ func stripModelDecoration(model string) string {
 			model = strings.TrimPrefix(model, provider+"/")
 			model = strings.TrimPrefix(model, provider+":")
 		}
+		model, _ = stripGoogleWrapper(model)
 		if model == previous {
 			break
 		}
@@ -33,77 +55,67 @@ func stripModelDecoration(model string) string {
 	return model
 }
 
-// geminiForms lists the equivalent spellings of a model name for alias
-// lookup: the name itself and, when it is a google-wrapped Gemini name, the
-// bare name behind the wrapper. The wrapper applies only in front of a
-// gemini- name: stripping it elsewhere would let google/gpt-... or
-// google/kimi/... pass as a legacy identity.
-func geminiForms(model string) []string {
-	for _, wrapper := range []string{"google/", "google:"} {
-		if rest, ok := strings.CutPrefix(model, wrapper); ok && strings.HasPrefix(rest, "gemini-") {
-			return []string{model, rest}
+// aliasTable returns the configured aliases keyed by normalised name, so an
+// alias written under any spelling (a wrapper, another case) applies to every
+// spelling of that name. Two keys that normalise to the same name with
+// different targets are ambiguous and fail closed.
+func (r *Resolver) aliasTable() (map[string]string, error) {
+	table := make(map[string]string, len(r.cfg.Dispatch.ModelAliases))
+	from := make(map[string]string, len(r.cfg.Dispatch.ModelAliases))
+	for _, key := range slices.Sorted(maps.Keys(r.cfg.Dispatch.ModelAliases)) {
+		name := stripModelDecoration(key)
+		target := stripModelDecoration(r.cfg.Dispatch.ModelAliases[key])
+		if previous, ok := table[name]; ok && previous != target {
+			return nil, fmt.Errorf("ambiguous dispatch model aliases %q and %q both name %q", from[name], key, name)
 		}
+		table[name], from[name] = target, key
 	}
-	return []string{model}
+	return table, nil
 }
 
-// resolveModel follows configured aliases to a concrete model name with one
-// cycle detector for the whole walk. Each step looks the name up under every
-// equivalent spelling, most specific first: with stripSnapshot, the dated name
-// (wrapped, then bare) before the undated one (wrapped, then bare), so an
-// alias keyed on any of those spellings applies to all of them. With no alias
-// left, the result is the bare name: undated with stripSnapshot (model
-// identity), dated otherwise (the model pinned for dispatch). Both paths use
-// the same lookups, so the identity of a profile model and the model it
-// dispatches never disagree.
-func (r *Resolver) resolveModel(model string, stripSnapshot bool) (string, error) {
-	cur := stripModelDecoration(model)
+func (r *Resolver) expandModelAlias(model string) (string, error) {
+	aliases, err := r.aliasTable()
+	if err != nil {
+		return "", err
+	}
+	return expandAlias(aliases, model)
+}
+
+func expandAlias(aliases map[string]string, model string) (string, error) {
+	model = stripModelDecoration(model)
 	seen := map[string]bool{}
 	for {
-		names := []string{cur}
-		if stripSnapshot {
-			if undated := snapshotSuffix.ReplaceAllString(cur, ""); undated != cur {
-				names = append(names, undated)
-			}
+		if seen[model] {
+			return "", fmt.Errorf("cyclic dispatch model alias %q", model)
 		}
-		var forms []string
-		for _, name := range names {
-			forms = append(forms, geminiForms(name)...)
+		seen[model] = true
+		next, ok := aliases[model]
+		if !ok {
+			return model, nil
 		}
-		hit := ""
-		for _, form := range forms {
-			if _, ok := r.cfg.Dispatch.ModelAliases[form]; ok {
-				hit = form
-				break
-			}
-		}
-		if hit == "" {
-			if stripSnapshot {
-				return forms[len(forms)-1], nil
-			}
-			bare := geminiForms(cur)
-			return bare[len(bare)-1], nil
-		}
-		if seen[hit] {
-			return "", fmt.Errorf("cyclic dispatch model alias %q", hit)
-		}
-		seen[hit] = true
-		cur = stripModelDecoration(r.cfg.Dispatch.ModelAliases[hit])
-		if cur == "" {
+		model = next
+		if model == "" {
 			return "", fmt.Errorf("empty dispatch model alias")
 		}
 	}
 }
 
-func (r *Resolver) expandModelAlias(model string) (string, error) {
-	return r.resolveModel(model, false)
-}
-
 // CanonicalModelIdentity compares model families conservatively across provider
 // wrappers, context-window decorations, configured aliases and dated snapshots.
 // Unknown symbolic aliases fail closed instead of being treated as independent.
+// The walk is: follow aliases on the name, drop a dated snapshot suffix, follow
+// aliases again. Because every name is normalised first (wrappers included),
+// an alias keyed on the dated or undated name, wrapped or bare, always applies.
 func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
-	expanded, err := r.resolveModel(model, true)
+	aliases, err := r.aliasTable()
+	if err != nil {
+		return "", err
+	}
+	expanded, err := expandAlias(aliases, model)
+	if err != nil {
+		return "", err
+	}
+	expanded, err = expandAlias(aliases, snapshotSuffix.ReplaceAllString(expanded, ""))
 	if err != nil {
 		return "", err
 	}
