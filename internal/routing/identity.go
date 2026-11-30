@@ -55,41 +55,85 @@ func stripModelDecoration(model string) string {
 	return model
 }
 
-// aliasTable returns the configured aliases keyed by normalised name, so an
-// alias written under any spelling (a wrapper, another case) applies to every
-// spelling of that name. Two keys that normalise to the same name with
-// different targets are ambiguous and fail closed.
-func (r *Resolver) aliasTable() (map[string]string, error) {
-	table := make(map[string]string, len(r.cfg.Dispatch.ModelAliases))
-	from := make(map[string]string, len(r.cfg.Dispatch.ModelAliases))
+var dashedSnapshot = regexp.MustCompile(`-([0-9]{4})-([0-9]{2})-([0-9]{2})$`)
+
+// aliasKey is the form a name is looked up under when no alias is keyed on its
+// exact spelling: the two snapshot date formats (20261101 and 2026-11-01) name
+// the same date, so they share one key. Only lookups use it; a name that no
+// alias claims keeps the spelling it was written with, because that spelling
+// may be the one a backend dispatches.
+func aliasKey(name string) string {
+	return dashedSnapshot.ReplaceAllString(name, "-$1$2$3")
+}
+
+type aliasEntry struct {
+	target    string
+	ambiguous string
+}
+
+// aliasLookup holds the configured aliases two ways. exact keeps the keys that
+// are already in normal form, matched as written (the only keys that could
+// match before wrapper and date handling existed), so a name those keys claimed
+// still resolves the same way. loose is keyed by aliasKey of the normalised key,
+// so an alias written under another spelling (a wrapper, another case, the
+// other date format) also applies. A name found only in loose fails closed when
+// two spellings disagree, but the table never rejects names it is not asked about.
+type aliasLookup struct {
+	exact map[string]string
+	loose map[string]aliasEntry
+}
+
+func (r *Resolver) aliasTable() aliasLookup {
+	table := aliasLookup{
+		exact: map[string]string{},
+		loose: make(map[string]aliasEntry, len(r.cfg.Dispatch.ModelAliases)),
+	}
 	for _, key := range slices.Sorted(maps.Keys(r.cfg.Dispatch.ModelAliases)) {
 		name := stripModelDecoration(key)
 		target := stripModelDecoration(r.cfg.Dispatch.ModelAliases[key])
-		if previous, ok := table[name]; ok && previous != target {
-			return nil, fmt.Errorf("ambiguous dispatch model aliases %q and %q both name %q", from[name], key, name)
+		if name == key {
+			table.exact[name] = target
 		}
-		table[name], from[name] = target, key
+		loose := aliasKey(name)
+		if previous, ok := table.loose[loose]; ok {
+			if aliasKey(previous.target) != aliasKey(target) {
+				previous.ambiguous = fmt.Sprintf("ambiguous dispatch model aliases for %q: %q and %q", loose, previous.target, target)
+				table.loose[loose] = previous
+			}
+			continue
+		}
+		table.loose[loose] = aliasEntry{target: target}
 	}
-	return table, nil
+	return table
 }
 
-func (r *Resolver) expandModelAlias(model string) (string, error) {
-	aliases, err := r.aliasTable()
-	if err != nil {
-		return "", err
+func (t aliasLookup) lookup(name string) (string, bool, error) {
+	if target, ok := t.exact[name]; ok {
+		return target, true, nil
 	}
-	return expandAlias(aliases, model)
+	entry, ok := t.loose[aliasKey(name)]
+	if !ok {
+		return "", false, nil
+	}
+	if entry.ambiguous != "" {
+		return "", false, fmt.Errorf("%s", entry.ambiguous)
+	}
+	return entry.target, true, nil
 }
 
-func expandAlias(aliases map[string]string, model string) (string, error) {
+func (t aliasLookup) expand(model string) (string, error) {
 	model = stripModelDecoration(model)
 	seen := map[string]bool{}
 	for {
-		if seen[model] {
+		key := aliasKey(model)
+		if seen[key] {
 			return "", fmt.Errorf("cyclic dispatch model alias %q", model)
 		}
-		seen[model] = true
-		next, ok := aliases[model]
+		seen[key] = true
+		next, ok, err := t.lookup(model)
+		if err != nil {
+			return "", err
+		}
 		if !ok {
 			return model, nil
 		}
@@ -100,29 +144,55 @@ func expandAlias(aliases map[string]string, model string) (string, error) {
 	}
 }
 
+// resolveModel is the one walk behind both what a profile dispatches and what
+// identity it is judged as: follow aliases on the name, drop a dated snapshot
+// suffix, follow aliases again. When the second step finds an alias for the
+// undated name, that alias pins every dated spelling of it, so the pinned name
+// is dispatched and judged. Otherwise the name keeps its own (possibly dated)
+// spelling for dispatch and is judged by the undated identity. Dispatching one
+// name while judging another would let a model bypass its own alias.
+func (r *Resolver) resolveModel(model string) (dispatch, identity string, err error) {
+	aliases := r.aliasTable()
+	dispatch, err = aliases.expand(model)
+	if err != nil {
+		return "", "", err
+	}
+	undated := snapshotSuffix.ReplaceAllString(dispatch, "")
+	identity, err = aliases.expand(undated)
+	if err != nil {
+		return "", "", err
+	}
+	if identity != undated {
+		dispatch = identity
+	}
+	return dispatch, identity, nil
+}
+
 // CanonicalModelIdentity compares model families conservatively across provider
 // wrappers, context-window decorations, configured aliases and dated snapshots.
 // Unknown symbolic aliases fail closed instead of being treated as independent.
-// The walk is: follow aliases on the name, drop a dated snapshot suffix, follow
-// aliases again. Because every name is normalised first (wrappers included),
-// an alias keyed on the dated or undated name, wrapped or bare, always applies.
 func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
-	aliases, err := r.aliasTable()
+	_, expanded, err := r.resolveModel(model)
 	if err != nil {
 		return "", err
 	}
-	expanded, err := expandAlias(aliases, model)
-	if err != nil {
-		return "", err
-	}
-	expanded, err = expandAlias(aliases, snapshotSuffix.ReplaceAllString(expanded, ""))
-	if err != nil {
-		return "", err
-	}
-	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") || strings.HasPrefix(expanded, "gemini-") {
+	if knownModelFamily(expanded) {
 		return expanded, nil
 	}
-	return "", fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)
+	return "", errUnknownIdentity(model)
+}
+
+func knownModelFamily(identity string) bool {
+	for _, prefix := range []string{"gpt-", "claude-", "kimi-", "kimi/", "gemini-"} {
+		if strings.HasPrefix(identity, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func errUnknownIdentity(model string) error {
+	return fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)
 }
 
 // ResolveDispatchRoleForProducer is the executable role contract. It pins
@@ -147,14 +217,16 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	candidates := append([]DispatchCandidate{{ProfileRef: resolved.ProfileRef, Profile: resolved.Profile}}, resolved.FallbackChain...)
 	eligible := []DispatchCandidate{}
 	for i, candidate := range candidates {
-		model, err := r.expandModelAlias(candidate.Profile.Model)
+		model, identity, err := r.resolveModel(candidate.Profile.Model)
 		if err != nil {
 			return ResolvedDispatch{}, err
 		}
 		candidate.Profile.Model = model
-		identity, err := r.CanonicalModelIdentity(model)
-		if err != nil && (review || producer != "") {
-			return ResolvedDispatch{}, fmt.Errorf("profile %q: %w", candidate.ProfileRef, err)
+		if !knownModelFamily(identity) {
+			if review || producer != "" {
+				return ResolvedDispatch{}, fmt.Errorf("profile %q: %w", candidate.ProfileRef, errUnknownIdentity(model))
+			}
+			identity = ""
 		}
 		candidate.Profile.ModelIdentity = identity
 		if candidate.Profile.Role == "" {
@@ -164,6 +236,16 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_model_conflict"})
 			if i == 0 {
 				resolved.FallbackReason = "producer_model_conflict"
+			}
+			continue
+		}
+		// A Gemini producer is never reviewed by any Google seat, not only the
+		// same model: the Gemini line is one lab's output, and the review tool
+		// treats lab independence as the point for it.
+		if producer != "" && modelLab(resolved.ProducerModel) == "google" && modelLab(identity) == "google" {
+			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
+			if i == 0 {
+				resolved.FallbackReason = "producer_lab_conflict"
 			}
 			continue
 		}
