@@ -64,10 +64,25 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") {
+	if knownModelFamily(expanded) {
 		return expanded, nil
 	}
 	return "", fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)
+}
+
+// knownModelFamily recognises a model by its first-party ID. Gemini models are
+// documented under bare lowercase IDs such as gemini-4-neon, so a Gemini name
+// is recognised by that ID. Dated snapshots and context tags are accepted for
+// Gemini exactly as for every other family. Provider wrappers (google/) and
+// other spellings of the name fail closed like any unknown identity, and a
+// configured alias can map them to the official ID.
+func knownModelFamily(identity string) bool {
+	for _, prefix := range []string{"gpt-", "claude-", "kimi-", "kimi/", "gemini-"} {
+		if strings.HasPrefix(identity, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveDispatchRoleForProducer is the executable role contract. It pins
@@ -96,6 +111,17 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		if err != nil {
 			return ResolvedDispatch{}, err
 		}
+		// An alias on the undated name pins every dated spelling of it. Judge and
+		// dispatch the same model: otherwise the dated name goes to its own
+		// backend while the alias target decides which lab it counts as.
+		undated := snapshotSuffix.ReplaceAllString(model, "")
+		pinned, err := r.expandModelAlias(undated)
+		if err != nil {
+			return ResolvedDispatch{}, err
+		}
+		if pinned != undated {
+			model = pinned
+		}
 		candidate.Profile.Model = model
 		identity, err := r.CanonicalModelIdentity(model)
 		if err != nil && (review || producer != "") {
@@ -109,6 +135,16 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_model_conflict"})
 			if i == 0 {
 				resolved.FallbackReason = "producer_model_conflict"
+			}
+			continue
+		}
+		// A Gemini producer is never reviewed by any Google seat, not only the
+		// same model: the Gemini line is one lab's output, and the review tool
+		// treats lab independence as the point for it.
+		if producer != "" && modelLab(resolved.ProducerModel) == "google" && modelLab(identity) == "google" {
+			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
+			if i == 0 {
+				resolved.FallbackReason = "producer_lab_conflict"
 			}
 			continue
 		}
@@ -153,6 +189,8 @@ func modelLab(identity string) string {
 		return "anthropic"
 	case strings.HasPrefix(identity, "kimi"):
 		return "moonshot"
+	case strings.HasPrefix(identity, "gemini-"):
+		return "google"
 	}
 	return ""
 }

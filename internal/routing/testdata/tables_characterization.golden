@@ -48,7 +48,7 @@ model lab by canonical identity:
   "kimi-k3" => "moonshot"
   "kimi" => "moonshot"
   "moonshot-v1" => ""
-  "gemini-3" => ""
+  "gemini-3" => "google"
   "o3" => ""
   "unknown" => ""
   "" => ""
