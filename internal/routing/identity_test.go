@@ -351,3 +351,64 @@ func TestAliasKeyedOnUnwrappedGeminiNameResolvesWrappedFormToSameTarget(t *testi
 		t.Fatalf("wrapped: got %q err %v, want %q", got, err, want)
 	}
 }
+
+// An alias that maps a bare Gemini name to its own google-wrapped form is a
+// cycle: it must fail closed with an error, never recurse until the stack
+// overflows.
+func TestBareAliasPointingAtItsWrappedFormIsACycleNotACrash(t *testing.T) {
+	for _, target := range []string{"google/gemini-4-neon", "google:gemini-4-neon"} {
+		cfg := crossLabConfig()
+		cfg.Dispatch.ModelAliases["gemini-4-neon"] = target
+		for _, in := range []string{"gemini-4-neon", "google/gemini-4-neon"} {
+			if id, err := NewResolver(cfg).CanonicalModelIdentity(in); err == nil {
+				t.Fatalf("alias to %q, input %q: accepted as %q, want a cycle error", target, in, id)
+			}
+		}
+	}
+}
+
+// An exact dated alias keyed on the bare name applies to the wrapped forms
+// of the same dated name, like it does to the bare one.
+func TestDatedAliasKeyedOnBareNameAppliesToWrappedDatedForms(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview-20261101"] = "claude-opus-5"
+	for _, in := range []string{
+		"gemini-4-neon-preview-20261101",
+		"google/gemini-4-neon-preview-20261101",
+		"google:gemini-4-neon-preview-20261101",
+	} {
+		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+		if err != nil || id != "claude-opus-5" {
+			t.Fatalf("%q: got %q err %v, want claude-opus-5", in, id, err)
+		}
+	}
+}
+
+// A reviewer profile written in wrapped form must dispatch the model its
+// identity names, not the wrapped string the alias table never saw.
+func TestWrappedProfileModelDispatchesItsResolvedIdentity(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "gemini-4-neon"
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"wrapped"}}
+	cfg.Dispatch.Tiers["wrapped"] = DispatchProfile{Backend: "acp", Model: "google/gemini-4-neon-preview", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range append([]DispatchCandidate{{ProfileRef: got.ProfileRef, Profile: got.Profile}}, got.FallbackChain...) {
+		if c.ProfileRef == "wrapped" && (c.Profile.Model != "gemini-4-neon" || c.Profile.ModelIdentity != "gemini-4-neon") {
+			t.Fatalf("wrapped profile: model %q identity %q, want both gemini-4-neon", c.Profile.Model, c.Profile.ModelIdentity)
+		}
+	}
+	// And against a Neon producer the wrapped profile is that very model.
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"wrapped", "sol"}}
+	got, err = NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refsOf(got) {
+		if ref == "wrapped" {
+			t.Fatalf("wrapped Neon alias stayed eligible against a Neon producer: %v", refsOf(got))
+		}
+	}
+}

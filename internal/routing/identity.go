@@ -33,55 +33,79 @@ func stripModelDecoration(model string) string {
 	return model
 }
 
-func stripGoogleGeminiWrapper(model string) (string, bool) {
+// geminiForms lists the equivalent spellings of a model name for alias
+// lookup: the name itself and, when it is a google-wrapped Gemini name, the
+// bare name behind the wrapper. The wrapper applies only in front of a
+// gemini- name: stripping it elsewhere would let google/gpt-... or
+// google/kimi/... pass as a legacy identity.
+func geminiForms(model string) []string {
 	for _, wrapper := range []string{"google/", "google:"} {
 		if rest, ok := strings.CutPrefix(model, wrapper); ok && strings.HasPrefix(rest, "gemini-") {
-			return rest, true
+			return []string{model, rest}
 		}
 	}
-	return model, false
+	return []string{model}
 }
 
-func (r *Resolver) expandModelAlias(model string) (string, error) {
-	model = stripModelDecoration(model)
+// resolveModel follows configured aliases to a concrete model name with one
+// cycle detector for the whole walk. Each step looks the name up under every
+// equivalent spelling, most specific first: with stripSnapshot, the dated name
+// (wrapped, then bare) before the undated one (wrapped, then bare), so an
+// alias keyed on any of those spellings applies to all of them. With no alias
+// left, the result is the bare name: undated with stripSnapshot (model
+// identity), dated otherwise (the model pinned for dispatch). Both paths use
+// the same lookups, so the identity of a profile model and the model it
+// dispatches never disagree.
+func (r *Resolver) resolveModel(model string, stripSnapshot bool) (string, error) {
+	cur := stripModelDecoration(model)
 	seen := map[string]bool{}
 	for {
-		if seen[model] {
-			return "", fmt.Errorf("cyclic dispatch model alias %q", model)
+		names := []string{cur}
+		if stripSnapshot {
+			if undated := snapshotSuffix.ReplaceAllString(cur, ""); undated != cur {
+				names = append(names, undated)
+			}
 		}
-		seen[model] = true
-		next, ok := r.cfg.Dispatch.ModelAliases[model]
-		if !ok {
-			return model, nil
+		var forms []string
+		for _, name := range names {
+			forms = append(forms, geminiForms(name)...)
 		}
-		model = stripModelDecoration(next)
-		if model == "" {
+		hit := ""
+		for _, form := range forms {
+			if _, ok := r.cfg.Dispatch.ModelAliases[form]; ok {
+				hit = form
+				break
+			}
+		}
+		if hit == "" {
+			if stripSnapshot {
+				return forms[len(forms)-1], nil
+			}
+			bare := geminiForms(cur)
+			return bare[len(bare)-1], nil
+		}
+		if seen[hit] {
+			return "", fmt.Errorf("cyclic dispatch model alias %q", hit)
+		}
+		seen[hit] = true
+		cur = stripModelDecoration(r.cfg.Dispatch.ModelAliases[hit])
+		if cur == "" {
 			return "", fmt.Errorf("empty dispatch model alias")
 		}
 	}
+}
+
+func (r *Resolver) expandModelAlias(model string) (string, error) {
+	return r.resolveModel(model, false)
 }
 
 // CanonicalModelIdentity compares model families conservatively across provider
 // wrappers, context-window decorations, configured aliases and dated snapshots.
 // Unknown symbolic aliases fail closed instead of being treated as independent.
 func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
-	expanded, err := r.expandModelAlias(model)
+	expanded, err := r.resolveModel(model, true)
 	if err != nil {
 		return "", err
-	}
-	expanded, err = r.expandModelAlias(snapshotSuffix.ReplaceAllString(expanded, ""))
-	if err != nil {
-		return "", err
-	}
-	// The google wrapper is the last step, after alias lookup and snapshot
-	// handling, so no configured alias key is ever shadowed, and it applies only
-	// in front of a Gemini identity: stripping it elsewhere would let
-	// google/gpt-... or google/kimi/... pass as a legacy identity.
-	// After the strip the bare name goes through the same lookups again, so an
-	// alias keyed on the unwrapped name applies to the wrapped form too. The
-	// stripped name starts with gemini-, so it cannot be stripped a second time.
-	if rest, wrapped := stripGoogleGeminiWrapper(expanded); wrapped {
-		return r.CanonicalModelIdentity(rest)
 	}
 	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") || strings.HasPrefix(expanded, "gemini-") {
 		return expanded, nil
