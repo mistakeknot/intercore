@@ -308,3 +308,16 @@ func TestConfiguredGoogleWrappedAliasWinsOverWrapperStripping(t *testing.T) {
 		t.Fatalf("got %q err %v, want the configured alias target claude-opus-5", id, err)
 	}
 }
+
+// The same alias must also win for a dated input: the snapshot suffix is
+// removed before the retry, and the wrapper only after both lookups.
+func TestConfiguredGoogleWrappedAliasWinsForDatedInput(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "claude-opus-5"
+	for _, in := range []string{"google/gemini-4-neon-preview-20261101", "google/gemini-4-neon-preview-2026-11-01"} {
+		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+		if err != nil || id != "claude-opus-5" {
+			t.Fatalf("%q: got %q err %v, want claude-opus-5", in, id, err)
+		}
+	}
+}

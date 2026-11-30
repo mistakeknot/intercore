@@ -52,14 +52,6 @@ func (r *Resolver) expandModelAlias(model string) (string, error) {
 		seen[model] = true
 		next, ok := r.cfg.Dispatch.ModelAliases[model]
 		if !ok {
-			// A configured alias key wins over wrapper stripping, so a google/
-			// wrapper is removed only after the lookup misses, and only in front
-			// of a Gemini identity: stripping it elsewhere would let
-			// google/gpt-... or google/kimi/... pass as a legacy identity.
-			if rest, wrapped := stripGoogleGeminiWrapper(model); wrapped {
-				model = rest
-				continue
-			}
 			return model, nil
 		}
 		model = stripModelDecoration(next)
@@ -81,6 +73,11 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The google wrapper is the last step, after alias lookup and snapshot
+	// handling, so no configured alias key is ever shadowed, and it applies only
+	// in front of a Gemini identity: stripping it elsewhere would let
+	// google/gpt-... or google/kimi/... pass as a legacy identity.
+	expanded, _ = stripGoogleGeminiWrapper(expanded)
 	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") || strings.HasPrefix(expanded, "gemini-") {
 		return expanded, nil
 	}
