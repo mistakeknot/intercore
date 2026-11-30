@@ -267,3 +267,33 @@ func TestValidatorForGeminiProducerAvoidsGoogleSeats(t *testing.T) {
 		t.Fatalf("lost exclusion evidence: %#v", got.Excluded)
 	}
 }
+
+// The google wrapper is stripped only around a Gemini identity. Elsewhere it
+// must keep failing closed, as it did before Gemini was recognised.
+func TestGoogleWrapperDoesNotLaunderOtherLabIdentities(t *testing.T) {
+	r := NewResolver(crossLabConfig())
+	for _, model := range []string{"google/gpt-6-sol", "google:claude-opus-5", "google/kimi/k3"} {
+		if id, err := r.CanonicalModelIdentity(model); err == nil {
+			t.Fatalf("%q was accepted as %q; the google wrapper must not apply to non-Gemini identities", model, id)
+		}
+	}
+}
+
+// With Google a frontier lab, a distinct Gemini seat is the producer's own lab:
+// it must sort behind another frontier lab's seat. This fails if the lab
+// mapping is removed, because the producer lab is then unknown and the policy
+// order is kept.
+func TestGeminiProducerKeepsDistinctGeminiSeatBehindOtherLab(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Reasoning.FrontierModels = append(cfg.Reasoning.FrontierModels, "gemini-4-ultra")
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"flash", "sol"}}
+	cfg.Dispatch.Tiers["flash"] = DispatchProfile{Backend: "acp", Model: "gemini-4-flash", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"opus", "sol", "flash"}
+	if refs := refsOf(got); !slices.Equal(refs, want) {
+		t.Fatalf("order %v, want %v (distinct Gemini seat must trail the other lab)", refs, want)
+	}
+}

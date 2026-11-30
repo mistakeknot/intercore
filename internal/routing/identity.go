@@ -19,9 +19,17 @@ func stripModelDecoration(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
 	for {
 		previous := model
-		for _, provider := range []string{"openai", "anthropic", "codex", "claude", "claude-code", "moonshot", "google"} {
+		for _, provider := range []string{"openai", "anthropic", "codex", "claude", "claude-code", "moonshot"} {
 			model = strings.TrimPrefix(model, provider+"/")
 			model = strings.TrimPrefix(model, provider+":")
+		}
+		// A google wrapper is only meaningful around a Gemini identity; stripping
+		// it elsewhere would let google/gpt-... or google/kimi/... pass as a
+		// legacy identity and would shadow a configured "google/..." alias key.
+		for _, wrapper := range []string{"google/", "google:"} {
+			if rest, ok := strings.CutPrefix(model, wrapper); ok && strings.HasPrefix(rest, "gemini-") {
+				model = rest
+			}
 		}
 		if model == previous {
 			break
