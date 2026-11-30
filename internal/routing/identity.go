@@ -66,70 +66,93 @@ func aliasKey(name string) string {
 	return dashedSnapshot.ReplaceAllString(name, "-$1$2$3")
 }
 
-type aliasEntry struct {
+// aliasLookup holds the configured aliases. A key is "plain" when it is already
+// in normal form; any other spelling of a key (a wrapper, another case, a
+// context suffix) is "decorated". Keys are grouped by aliasKey of their
+// normalised name, and each group is settled once, when the table is built:
+//
+//   - a group with no plain key is ignored, as a decorated key always was;
+//   - a decorated key that names a different target than a plain key of the
+//     same group makes the whole group ambiguous, and looking up any name in it
+//     is an error, because two spellings of one model disagree about what it is;
+//   - plain keys are otherwise matched as written, so two plain keys that spell
+//     one snapshot date differently still form the legacy chain they always did.
+//
+// A name with no plain key of its own but a plain key in its group (the other
+// date spelling) takes that key's target. Building the table never fails, so a
+// conflict affects only the names in its group.
+type aliasLookup struct {
+	exact  map[string]string
+	groups map[string]aliasGroup
+}
+
+type aliasGroup struct {
 	target    string
 	ambiguous string
 }
 
-// aliasLookup holds the configured aliases two ways. exact keeps the keys that
-// are already in normal form, matched as written (the only keys that could
-// match before wrapper and date handling existed), so a name those keys claimed
-// still resolves the same way. loose is keyed by aliasKey of the normalised key,
-// so an alias written under another spelling (a wrapper, another case, the
-// other date format) also applies. A name found only in loose fails closed when
-// two spellings disagree, but the table never rejects names it is not asked about.
-type aliasLookup struct {
-	exact map[string]string
-	loose map[string]aliasEntry
-}
-
 func (r *Resolver) aliasTable() aliasLookup {
-	table := aliasLookup{
-		exact: map[string]string{},
-		loose: make(map[string]aliasEntry, len(r.cfg.Dispatch.ModelAliases)),
+	type targets struct {
+		plain, decorated []string // normalised targets
 	}
+	byGroup := map[string]*targets{}
+	table := aliasLookup{exact: map[string]string{}, groups: map[string]aliasGroup{}}
 	for _, key := range slices.Sorted(maps.Keys(r.cfg.Dispatch.ModelAliases)) {
 		name := stripModelDecoration(key)
 		target := stripModelDecoration(r.cfg.Dispatch.ModelAliases[key])
+		group := aliasKey(name)
+		if byGroup[group] == nil {
+			byGroup[group] = &targets{}
+		}
 		if name == key {
 			table.exact[name] = target
+			byGroup[group].plain = append(byGroup[group].plain, target)
+		} else {
+			byGroup[group].decorated = append(byGroup[group].decorated, target)
 		}
-		loose := aliasKey(name)
-		if previous, ok := table.loose[loose]; ok {
-			if aliasKey(previous.target) != aliasKey(target) {
-				previous.ambiguous = fmt.Sprintf("ambiguous dispatch model aliases for %q: %q and %q", loose, previous.target, target)
-				table.loose[loose] = previous
-			}
+	}
+	for group, t := range byGroup {
+		if len(t.plain) == 0 {
 			continue
 		}
-		table.loose[loose] = aliasEntry{target: target}
+		entry := aliasGroup{target: t.plain[0]}
+		for _, other := range t.decorated {
+			for _, plain := range t.plain {
+				if aliasKey(other) != aliasKey(plain) {
+					entry.ambiguous = fmt.Sprintf("ambiguous dispatch model aliases for %q: %q and %q", group, plain, other)
+				}
+			}
+		}
+		table.groups[group] = entry
 	}
 	return table
 }
 
 func (t aliasLookup) lookup(name string) (string, bool, error) {
-	if target, ok := t.exact[name]; ok {
-		return target, true, nil
-	}
-	entry, ok := t.loose[aliasKey(name)]
+	group, ok := t.groups[aliasKey(name)]
 	if !ok {
 		return "", false, nil
 	}
-	if entry.ambiguous != "" {
-		return "", false, fmt.Errorf("%s", entry.ambiguous)
+	if group.ambiguous != "" {
+		return "", false, fmt.Errorf("%s", group.ambiguous)
 	}
-	return entry.target, true, nil
+	if target, ok := t.exact[name]; ok {
+		return target, true, nil
+	}
+	// No key spells this name, but a plain key spells the same snapshot date the
+	// other way. Only the two date formats can reach here, so all of the group's
+	// plain keys carry the same spelling and agree.
+	return group.target, true, nil
 }
 
 func (t aliasLookup) expand(model string) (string, error) {
 	model = stripModelDecoration(model)
 	seen := map[string]bool{}
 	for {
-		key := aliasKey(model)
-		if seen[key] {
+		if seen[model] {
 			return "", fmt.Errorf("cyclic dispatch model alias %q", model)
 		}
-		seen[key] = true
+		seen[model] = true
 		next, ok, err := t.lookup(model)
 		if err != nil {
 			return "", err

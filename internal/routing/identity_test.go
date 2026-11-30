@@ -82,6 +82,17 @@ func crossLabConfig() *Config {
 	}
 }
 
+// candidateByRef finds a profile among the selected seat and its fallbacks.
+func candidateByRef(got ResolvedDispatch, ref string) (DispatchCandidate, bool) {
+	all := append([]DispatchCandidate{{ProfileRef: got.ProfileRef, Profile: got.Profile}}, got.FallbackChain...)
+	for _, c := range all {
+		if c.ProfileRef == ref {
+			return c, true
+		}
+	}
+	return DispatchCandidate{}, false
+}
+
 func refsOf(got ResolvedDispatch) []string {
 	out := []string{got.ProfileRef}
 	for _, c := range got.FallbackChain {
@@ -315,27 +326,74 @@ func TestGeminiProducerWithOnlyGoogleSeatsFailsClosed(t *testing.T) {
 	}
 }
 
-// A configured alias keyed on a wrapped Gemini name keeps resolving through the
-// alias; wrapper stripping happens only after the alias lookup misses.
-func TestConfiguredGoogleWrappedAliasWinsOverWrapperStripping(t *testing.T) {
+// An alias key written with a wrapper and no plain key for the same name is
+// ignored, as a decorated key always was: the wrapped input is judged by its own
+// stripped name, not by the ignored key's target.
+func TestDecoratedAliasKeyWithoutPlainKeyIsIgnored(t *testing.T) {
+	for _, key := range []string{"google/gemini-4-neon-preview", "google:gemini-4-neon-preview", "Gemini-4-Neon-Preview", "openai/google/gemini-4-neon-preview"} {
+		cfg := crossLabConfig()
+		cfg.Dispatch.ModelAliases[key] = "claude-opus-5"
+		for _, in := range []string{"google/gemini-4-neon-preview", "gemini-4-neon-preview", "google:gemini-4-neon-preview-20261101"} {
+			id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+			if err != nil || id != "gemini-4-neon-preview" {
+				t.Fatalf("key %q input %q: got %q err %v, want its own name gemini-4-neon-preview", key, in, id, err)
+			}
+		}
+	}
+	// And the base case: an ignored prefixed key never reclassifies a plain name.
 	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "claude-opus-5"
-	id, err := NewResolver(cfg).CanonicalModelIdentity("google/gemini-4-neon-preview")
-	if err != nil || id != "claude-opus-5" {
-		t.Fatalf("got %q err %v, want the configured alias target claude-opus-5", id, err)
+	cfg.Dispatch.ModelAliases["openai/gpt-6-sol"] = "claude-opus-5"
+	if id, err := NewResolver(cfg).CanonicalModelIdentity("gpt-6-sol"); err != nil || id != "gpt-6-sol" {
+		t.Fatalf("a prefixed key with no plain key reclassified gpt-6-sol: %q err %v", id, err)
 	}
 }
 
-// The same alias must also win for a dated input: the snapshot suffix is
-// removed before the retry, and the wrapper only after both lookups.
-func TestConfiguredGoogleWrappedAliasWinsForDatedInput(t *testing.T) {
+// A plain alias key and a wrapped key for the same name that disagree make that
+// name (every spelling, both date formats) an error instead of one winning.
+func TestPlainAndWrappedAliasKeysThatDisagreeRefuseTheName(t *testing.T) {
 	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "claude-opus-5"
-	for _, in := range []string{"google/gemini-4-neon-preview-20261101", "google/gemini-4-neon-preview-2026-11-01"} {
-		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
-		if err != nil || id != "claude-opus-5" {
-			t.Fatalf("%q: got %q err %v, want claude-opus-5", in, id, err)
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "claude-opus-5"
+	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "gemini-4-neon"
+	r := NewResolver(cfg)
+	for _, in := range []string{"gemini-4-neon-preview", "google/gemini-4-neon-preview", "google:gemini-4-neon-preview-20261101", "gemini-4-neon-preview-2026-11-01"} {
+		if id, err := r.CanonicalModelIdentity(in); err == nil {
+			t.Fatalf("%q resolved to %q although two spellings disagree", in, id)
 		}
+	}
+	if id, err := r.CanonicalModelIdentity("gemini-4-neon"); err != nil || id != "gemini-4-neon" {
+		t.Fatalf("refusing one name rejected an unrelated one: %q err %v", id, err)
+	}
+}
+
+// A wrapped compact-date key and a bare dashed-date key for one snapshot that
+// disagree must not resolve the two spellings to different labs.
+func TestDateSpellingsKeyedToDifferentTargetsRefuseTheSnapshot(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview-2026-11-01"] = "claude-opus-5"
+	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview-20261101"] = "gemini-4-neon"
+	for _, in := range []string{"google/gemini-4-neon-preview-20261101", "google:gemini-4-neon-preview-2026-11-01"} {
+		if id, err := NewResolver(cfg).CanonicalModelIdentity(in); err == nil {
+			t.Fatalf("%q resolved to %q although the two date spellings disagree", in, id)
+		}
+	}
+}
+
+// Two plain keys that spell one date differently are distinct names, as they
+// were before date folding: a chain through both is followed, not called cyclic.
+func TestPlainAliasChainAcrossDateSpellingsStillResolves(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-sol-20261101"] = "gpt-6-sol-2026-11-01"
+	cfg.Dispatch.ModelAliases["gpt-6-sol-2026-11-01"] = "gpt-6-astra"
+	for _, in := range []string{"gpt-6-sol-20261101", "gpt-6-sol-2026-11-01"} {
+		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+		if err != nil || id != "gpt-6-astra" {
+			t.Fatalf("%q: got %q err %v, want gpt-6-astra", in, id, err)
+		}
+	}
+	// A real cycle is still one.
+	cfg.Dispatch.ModelAliases["gpt-6-sol-2026-11-01"] = "gpt-6-sol-20261101"
+	if id, err := NewResolver(cfg).CanonicalModelIdentity("gpt-6-sol-20261101"); err == nil {
+		t.Fatalf("cyclic chain resolved to %q", id)
 	}
 }
 
@@ -412,10 +470,9 @@ func TestWrappedProfileModelDispatchesItsResolvedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range append([]DispatchCandidate{{ProfileRef: got.ProfileRef, Profile: got.Profile}}, got.FallbackChain...) {
-		if c.ProfileRef == "wrapped" && (c.Profile.Model != "gemini-4-neon" || c.Profile.ModelIdentity != "gemini-4-neon") {
-			t.Fatalf("wrapped profile: model %q identity %q, want both gemini-4-neon", c.Profile.Model, c.Profile.ModelIdentity)
-		}
+	c, ok := candidateByRef(got, "wrapped")
+	if !ok || c.Profile.Model != "gemini-4-neon" || c.Profile.ModelIdentity != "gemini-4-neon" {
+		t.Fatalf("wrapped profile: model %q identity %q ok=%v, want both gemini-4-neon", c.Profile.Model, c.Profile.ModelIdentity, ok)
 	}
 	// And against a Neon producer the wrapped profile is that very model.
 	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"wrapped", "sol"}}
@@ -450,118 +507,107 @@ func TestSnapshotPinAliasStillResolvesToItsDatedTarget(t *testing.T) {
 	}
 }
 
-// Every spelling of a name reaches the same alias: either wrapper, with or
-// without a date, in any case, and a key written under any of those spellings.
+// A plain alias key applies to every spelling of the name, and a wrapped or
+// differently-cased key that agrees with it changes nothing.
 func TestAliasAppliesToEverySpellingOfTheName(t *testing.T) {
 	spellings := []string{
 		"gemini-4-neon-preview", "google/gemini-4-neon-preview", "google:gemini-4-neon-preview",
 		"gemini-4-neon-preview-20261101", "google/gemini-4-neon-preview-20261101", "google:gemini-4-neon-preview-2026-11-01",
 		"Google/Gemini-4-Neon-Preview", "GOOGLE:gemini-4-neon-preview-20261101",
 	}
-	for _, key := range []string{
-		"gemini-4-neon-preview", "google/gemini-4-neon-preview", "google:gemini-4-neon-preview",
-		"Gemini-4-Neon-Preview", "GOOGLE/gemini-4-neon-preview",
-	} {
+	for _, extra := range []string{"", "google/gemini-4-neon-preview", "google:gemini-4-neon-preview", "Gemini-4-Neon-Preview", "GOOGLE/gemini-4-neon-preview"} {
 		cfg := crossLabConfig()
-		cfg.Dispatch.ModelAliases[key] = "gemini-4-neon"
+		cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "gemini-4-neon"
+		if extra != "" {
+			cfg.Dispatch.ModelAliases[extra] = "gemini-4-neon"
+		}
 		for _, in := range spellings {
 			id, err := NewResolver(cfg).CanonicalModelIdentity(in)
 			if err != nil || id != "gemini-4-neon" {
-				t.Fatalf("key %q input %q: got %q err %v, want gemini-4-neon", key, in, id, err)
+				t.Fatalf("extra key %q input %q: got %q err %v, want gemini-4-neon", extra, in, id, err)
 			}
 		}
 	}
 }
 
-// A legacy wrapper around a configured spelling is not a way past the alias.
-func TestAliasKeyedOnNestedWrapperSpellingStillApplies(t *testing.T) {
-	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["openai/google/gemini-4-neon-preview"] = "gemini-4-neon"
-	for _, in := range []string{"gemini-4-neon-preview", "openai/google/gemini-4-neon-preview", "google/gemini-4-neon-preview"} {
-		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
-		if err != nil || id != "gemini-4-neon" {
-			t.Fatalf("%q: got %q err %v, want gemini-4-neon", in, id, err)
-		}
-	}
-}
-
-// Two spellings of one name with different targets and no key written in the
-// plain form are ambiguous: the lookup fails closed instead of one winning, but
-// only for that name, never for unrelated names.
-func TestAliasKeysForTheSameNameWithDifferentTargetsFailClosed(t *testing.T) {
+// Decorated spellings that disagree, with no plain key, are all ignored, so they
+// can neither win nor make the table fail for other names.
+func TestDecoratedAliasKeysThatDisagreeAreIgnoredWithoutAPlainKey(t *testing.T) {
 	cfg := crossLabConfig()
 	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "gemini-4-neon"
 	cfg.Dispatch.ModelAliases["google:gemini-4-neon-preview"] = "claude-opus-5"
 	r := NewResolver(cfg)
-	if id, err := r.CanonicalModelIdentity("gemini-4-neon-preview"); err == nil {
-		t.Fatalf("ambiguous aliases resolved to %q", id)
+	if id, err := r.CanonicalModelIdentity("gemini-4-neon-preview"); err != nil || id != "gemini-4-neon-preview" {
+		t.Fatalf("ignored keys resolved: %q err %v", id, err)
 	}
 	if id, err := r.CanonicalModelIdentity("claude-opus-5"); err != nil || id != "claude-opus-5" {
-		t.Fatalf("an ambiguous alias rejected an unrelated name: %q err %v", id, err)
-	}
-	cfg.Dispatch.ModelAliases["google:gemini-4-neon-preview"] = "gemini-4-neon"
-	if id, err := NewResolver(cfg).CanonicalModelIdentity("gemini-4-neon-preview"); err != nil || id != "gemini-4-neon" {
-		t.Fatalf("keys with the same target must agree: got %q err %v", id, err)
+		t.Fatalf("unrelated name: %q err %v", id, err)
 	}
 }
 
-// A policy that held both a plain key and a provider-prefixed key for one name
-// resolved by the plain key before this change (the prefixed key was never
-// matched). It must still, and must not stop unrelated names resolving.
-func TestPlainAliasKeyKeepsWinningOverDecoratedSpelling(t *testing.T) {
+// A plain key and a provider-prefixed key for one name that disagree refuse that
+// name, and only that name.
+func TestPlainAndPrefixedAliasKeysThatDisagreeRefuseOnlyThatName(t *testing.T) {
 	cfg := crossLabConfig()
 	cfg.Dispatch.ModelAliases["gpt-6-sol"] = "gpt-6-astra"
 	cfg.Dispatch.ModelAliases["openai/gpt-6-sol"] = "claude-opus-5"
 	r := NewResolver(cfg)
-	for _, in := range []string{"gpt-6-sol", "openai/gpt-6-sol", "openai:gpt-6-sol"} {
-		if id, err := r.CanonicalModelIdentity(in); err != nil || id != "gpt-6-astra" {
-			t.Fatalf("%q: got %q err %v, want gpt-6-astra", in, id, err)
+	for _, in := range []string{"gpt-6-sol", "openai/gpt-6-sol", "openai:gpt-6-sol-20261101"} {
+		if id, err := r.CanonicalModelIdentity(in); err == nil {
+			t.Fatalf("%q resolved to %q although two spellings disagree", in, id)
 		}
 	}
 	if id, err := r.CanonicalModelIdentity("claude-sonnet-5"); err != nil || id != "claude-sonnet-5" {
 		t.Fatalf("unrelated name: %q err %v", id, err)
 	}
+	// Agreeing keys are fine.
+	cfg.Dispatch.ModelAliases["openai/gpt-6-sol"] = "gpt-6-astra"
+	if id, err := NewResolver(cfg).CanonicalModelIdentity("openai/gpt-6-sol"); err != nil || id != "gpt-6-astra" {
+		t.Fatalf("agreeing keys: %q err %v", id, err)
+	}
 }
 
-// Both snapshot date formats name one date, so an alias keyed on either spelling
-// applies to both, and a name no alias claims keeps the spelling it was given.
+// Both snapshot date formats name one date, so a plain alias keyed on either
+// spelling applies to both, and a name no alias claims keeps the spelling it
+// was given.
 func TestSnapshotDateFormatsShareAnAlias(t *testing.T) {
-	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview-20261101"] = "gemini-4-neon-pinned"
-	r := NewResolver(cfg)
-	for _, in := range []string{"google:gemini-4-neon-preview-20261101", "google:gemini-4-neon-preview-2026-11-01", "gemini-4-neon-preview-2026-11-01"} {
-		if id, err := r.CanonicalModelIdentity(in); err != nil || id != "gemini-4-neon-pinned" {
-			t.Fatalf("%q: got %q err %v, want gemini-4-neon-pinned", in, id, err)
+	for _, key := range []string{"gemini-4-neon-preview-20261101", "gemini-4-neon-preview-2026-11-01"} {
+		cfg := crossLabConfig()
+		cfg.Dispatch.ModelAliases[key] = "gemini-4-neon-pinned"
+		r := NewResolver(cfg)
+		for _, in := range []string{"google:gemini-4-neon-preview-20261101", "google:gemini-4-neon-preview-2026-11-01", "gemini-4-neon-preview-2026-11-01"} {
+			if id, err := r.CanonicalModelIdentity(in); err != nil || id != "gemini-4-neon-pinned" {
+				t.Fatalf("key %q input %q: got %q err %v, want gemini-4-neon-pinned", key, in, id, err)
+			}
 		}
 	}
+	cfg := crossLabConfig()
 	cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "codex", Model: "gpt-6-sol-2026-09-01", ReasoningEffort: "high"}
 	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range got.FallbackChain {
-		if c.ProfileRef == "sol" && (c.Profile.Model != "gpt-6-sol-2026-09-01" || c.Profile.ModelIdentity != "gpt-6-sol") {
-			t.Fatalf("unaliased dated name changed spelling: %q identity %q", c.Profile.Model, c.Profile.ModelIdentity)
-		}
+	c, ok := candidateByRef(got, "sol")
+	if !ok || c.Profile.Model != "gpt-6-sol-2026-09-01" || c.Profile.ModelIdentity != "gpt-6-sol" {
+		t.Fatalf("unaliased dated name changed spelling or the seat vanished: %#v ok=%v", c.Profile, ok)
 	}
 }
 
-// A dated wrapped profile whose undated name has an alias is dispatched as that
-// alias target, so the model sent to a backend is the model judged for
+// A dated wrapped profile whose undated name has a plain alias is dispatched as
+// that alias target, so the model sent to a backend is the model judged for
 // independence, even when the producer is from another lab.
 func TestDatedWrappedProfileDispatchesItsAliasTarget(t *testing.T) {
 	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "gemini-4-neon"
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "gemini-4-neon"
 	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"wrapped"}}
 	cfg.Dispatch.Tiers["wrapped"] = DispatchProfile{Backend: "acp", Model: "google:gemini-4-neon-preview-20261101", ReasoningEffort: "high"}
 	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5-5")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range got.FallbackChain {
-		if c.ProfileRef == "wrapped" && (c.Profile.Model != "gemini-4-neon" || c.Profile.ModelIdentity != "gemini-4-neon") {
-			t.Fatalf("model %q identity %q, want both gemini-4-neon", c.Profile.Model, c.Profile.ModelIdentity)
-		}
+	c, ok := candidateByRef(got, "wrapped")
+	if !ok || c.Profile.Model != "gemini-4-neon" || c.Profile.ModelIdentity != "gemini-4-neon" {
+		t.Fatalf("model %q identity %q ok=%v, want both gemini-4-neon", c.Profile.Model, c.Profile.ModelIdentity, ok)
 	}
 }
 
@@ -579,7 +625,7 @@ func TestRepeatedGoogleWrapperFailsClosed(t *testing.T) {
 // undated wrapped alias maps both to it, so it is excluded from reviewing it.
 func TestDatedWrappedProfileMatchesUndatedWrappedAliasProducer(t *testing.T) {
 	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["google/gemini-4-neon-preview"] = "gemini-4-neon"
+	cfg.Dispatch.ModelAliases["gemini-4-neon-preview"] = "gemini-4-neon"
 	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"wrapped", "sol"}}
 	cfg.Dispatch.Tiers["wrapped"] = DispatchProfile{Backend: "acp", Model: "google:gemini-4-neon-preview-20261101", ReasoningEffort: "high"}
 	for _, producer := range []string{"google/gemini-4-neon-preview-20261101", "gemini-4-neon"} {
