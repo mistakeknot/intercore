@@ -71,9 +71,10 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 }
 
 // knownModelFamily recognises a model by its first-party ID. Gemini models are
-// documented under bare lowercase IDs such as gemini-4-neon, so only that
-// spelling is a Gemini identity: provider wrappers (google/), context tags
-// and other spellings of the name fail closed like any unknown identity, and a
+// documented under bare lowercase IDs such as gemini-4-neon, so a Gemini name
+// is recognised by that ID. Dated snapshots and context tags are accepted for
+// Gemini exactly as for every other family. Provider wrappers (google/) and
+// other spellings of the name fail closed like any unknown identity, and a
 // configured alias can map them to the official ID.
 func knownModelFamily(identity string) bool {
 	for _, prefix := range []string{"gpt-", "claude-", "kimi-", "kimi/", "gemini-"} {
@@ -109,6 +110,17 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		model, err := r.expandModelAlias(candidate.Profile.Model)
 		if err != nil {
 			return ResolvedDispatch{}, err
+		}
+		// An alias on the undated name pins every dated spelling of it. Judge and
+		// dispatch the same model: otherwise the dated name goes to its own
+		// backend while the alias target decides which lab it counts as.
+		undated := snapshotSuffix.ReplaceAllString(model, "")
+		pinned, err := r.expandModelAlias(undated)
+		if err != nil {
+			return ResolvedDispatch{}, err
+		}
+		if pinned != undated {
+			model = pinned
 		}
 		candidate.Profile.Model = model
 		identity, err := r.CanonicalModelIdentity(model)

@@ -352,3 +352,146 @@ func TestGeminiProducerKeepsDistinctGeminiSeatBehindOtherLab(t *testing.T) {
 		t.Fatalf("Claude producer order %v, want [sol flash]: the other lab's frontier seat first, the Google seat kept", refs)
 	}
 }
+
+// Two plain keys that spell one date differently are distinct names, as they
+// were before date folding: a chain through both is followed, not called cyclic.
+func TestPlainAliasChainAcrossDateSpellingsStillResolves(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-sol-20261101"] = "gpt-6-sol-2026-11-01"
+	cfg.Dispatch.ModelAliases["gpt-6-sol-2026-11-01"] = "gpt-6-astra"
+	for _, in := range []string{"gpt-6-sol-20261101", "gpt-6-sol-2026-11-01"} {
+		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+		if err != nil || id != "gpt-6-astra" {
+			t.Fatalf("%q: got %q err %v, want gpt-6-astra", in, id, err)
+		}
+	}
+	// A real cycle is still one.
+	cfg.Dispatch.ModelAliases["gpt-6-sol-2026-11-01"] = "gpt-6-sol-20261101"
+	if id, err := NewResolver(cfg).CanonicalModelIdentity("gpt-6-sol-20261101"); err == nil {
+		t.Fatalf("cyclic chain resolved to %q", id)
+	}
+}
+
+// A pin written as one date format pointing at the same snapshot in the other
+// format is a legacy setting the base accepted; it must not become a cycle.
+func TestSnapshotPinToItsOwnOtherDateSpellingResolves(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-sol-20261101"] = "gpt-6-sol-2026-11-01"
+	r := NewResolver(cfg)
+	for _, in := range []string{"gpt-6-sol-20261101", "gpt-6-sol-2026-11-01", "openai/gpt-6-sol-2026-11-01"} {
+		if id, err := r.CanonicalModelIdentity(in); err != nil || id != "gpt-6-sol" {
+			t.Fatalf("%q: got %q err %v, want gpt-6-sol", in, id, err)
+		}
+	}
+	cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "codex", Model: "gpt-6-sol-20261101", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := candidateByRef(got, "sol")
+	if !ok || c.Profile.Model != "gpt-6-sol-2026-11-01" || c.Profile.ModelIdentity != "gpt-6-sol" {
+		t.Fatalf("pinned profile: %#v ok=%v", c.Profile, ok)
+	}
+	// A real self-cycle is still a cycle.
+	cfg.Dispatch.ModelAliases["gpt-6-sol-20261101"] = "gpt-6-sol-20261101"
+	if id, err := NewResolver(cfg).CanonicalModelIdentity("gpt-6-sol-20261101"); err == nil {
+		t.Fatalf("self-alias resolved to %q", id)
+	}
+}
+
+// Repeated wrappers are not a real spelling and fail closed.
+func TestRepeatedGoogleWrapperFailsClosed(t *testing.T) {
+	r := NewResolver(crossLabConfig())
+	for _, in := range []string{"google/google/gemini-4-neon", "google:google/gemini-4-neon"} {
+		if id, err := r.CanonicalModelIdentity(in); err == nil {
+			t.Fatalf("%q accepted as %q", in, id)
+		}
+	}
+}
+
+// A pin to a dated version of the same model keeps working for every lab, and
+// Gemini gets it like the others.
+func TestSnapshotPinAliasStillResolvesToItsDatedTarget(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-sol"] = "gpt-6-sol-20261101"
+	cfg.Dispatch.ModelAliases["gemini-4-neon"] = "gemini-4-neon-20261101"
+	for in, want := range map[string]string{
+		"gpt-6-sol":              "gpt-6-sol-20261101",
+		"gpt-6-sol-20261101":     "gpt-6-sol-20261101",
+		"gemini-4-neon":          "gemini-4-neon-20261101",
+		"gemini-4-neon-20261101": "gemini-4-neon-20261101",
+	} {
+		id, err := NewResolver(cfg).CanonicalModelIdentity(in)
+		if err != nil || id != want {
+			t.Fatalf("%q: got %q err %v, want %q", in, id, err, want)
+		}
+	}
+}
+
+// A dated profile whose undated name is aliased to another model is dispatched
+// as that model, so the model sent the work is the model judged. Before, the
+// dated name went to its own backend while the alias target set its lab, for
+// every lab.
+func TestDatedProfileWithAliasedUndatedNameDispatchesTheAliasTarget(t *testing.T) {
+	for _, tc := range []struct{ name, model, alias, producer, wantModel string }{
+		{"gpt to claude", "gpt-6-sol-20261101", "gpt-6-sol", "claude-fable-5-1", "claude-opus-5"},
+		{"gemini to claude", "gemini-4-flash-2026-11-01", "gemini-4-flash", "gemini-4-neon", "claude-opus-5"},
+		{"dashed gemini date to claude", "gemini-4-flash-20261101", "gemini-4-flash", "gemini-4-neon", "claude-opus-5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := crossLabConfig()
+			cfg.Dispatch.ModelAliases[tc.alias] = "claude-opus-5"
+			cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "codex", Model: tc.model, ReasoningEffort: "high"}
+			got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", tc.producer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, ok := candidateByRef(got, "sol")
+			if tc.producer == "claude-fable-5-1" && !ok {
+				t.Fatalf("sol seat missing: %#v", got)
+			}
+			if ok && (c.Profile.Model != tc.wantModel || c.Profile.ModelIdentity != tc.wantModel) {
+				t.Fatalf("dispatches %q but judged %q, want both %q", c.Profile.Model, c.Profile.ModelIdentity, tc.wantModel)
+			}
+		})
+	}
+}
+
+// A dated Gemini seat is a Google seat even when an alias on its undated name
+// points at another Gemini model: it is excluded for a Gemini producer.
+func TestDatedGeminiSeatAliasedToAnotherGeminiStaysExcluded(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini-4-flash"] = "gemini-4-pro"
+	cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "gemini", Model: "gemini-4-flash-2026-11-01", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := candidateByRef(got, "sol"); ok {
+		t.Fatalf("Google seat stayed eligible: %#v", c)
+	}
+	found := false
+	for _, e := range got.Excluded {
+		if e.ProfileRef == "sol" && e.Reason == "producer_lab_conflict" && e.Profile.Model == "gemini-4-pro" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing lab-conflict exclusion: %#v", got.Excluded)
+	}
+}
+
+// Dated Gemini names are accepted the way dated GPT and Claude names are.
+func TestDatedGeminiNamesAreAcceptedLikeOtherFamilies(t *testing.T) {
+	r := NewResolver(crossLabConfig())
+	for in, want := range map[string]string{
+		"gemini-4-neon-20261101":      "gemini-4-neon",
+		"gemini-4-neon-2026-11-01":    "gemini-4-neon",
+		"gpt-6-sol-20261101":          "gpt-6-sol",
+		"claude-fable-5-1-2026-09-01": "claude-fable-5-1",
+	} {
+		if id, err := r.CanonicalModelIdentity(in); err != nil || id != want {
+			t.Fatalf("%q: got %q err %v, want %q", in, id, err, want)
+		}
+	}
+}
