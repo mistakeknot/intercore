@@ -213,7 +213,7 @@ func TestCrossLabFirstReorderCanLeaveThePrimaryUnchanged(t *testing.T) {
 // making that branch defensive-only. If either prefix list changes without
 // the other, this fails instead of silently reopening the gap.
 func TestModelLabRecognizesEveryCanonicalIdentityPrefix(t *testing.T) {
-	for _, id := range []string{"gpt-6-astra", "claude-opus-5-5", "kimi-code/k3", "kimi/k3"} {
+	for _, id := range []string{"gpt-6-astra", "claude-opus-5-5", "kimi-code/k3", "kimi/k3", "gemini-4-neon"} {
 		if modelLab(id) == "" {
 			t.Errorf("modelLab(%q) = \"\", want a recognized lab", id)
 		}
@@ -226,5 +226,44 @@ func TestModelLabGPT61IsOpenAI(t *testing.T) {
 		if got := modelLab(id); got != "openai" {
 			t.Fatalf("modelLab(%q) = %q, want openai", id, got)
 		}
+	}
+}
+
+// A Gemini-family producer (the Neon seat) is a known identity, wrapped or not,
+// and belongs to the google lab so reviewer independence can be judged.
+func TestGeminiProducerIdentityIsKnownAndGoogle(t *testing.T) {
+	r := NewResolver(crossLabConfig())
+	for _, producer := range []string{"gemini-4-neon", "google/gemini-4-neon", "google:gemini-4-neon", "gemini-4-neon-20261101"} {
+		id, err := r.CanonicalModelIdentity(producer)
+		if err != nil || id != "gemini-4-neon" || modelLab(id) != "google" {
+			t.Fatalf("producer %q: got %q lab %q err %v", producer, id, modelLab(id), err)
+		}
+	}
+	if _, err := r.CanonicalModelIdentity("gemini"); err == nil {
+		t.Fatal("accepted a bare symbolic gemini alias")
+	}
+}
+
+// Neon-written code gets a reviewer from another lab, never a Google seat, and
+// a same-model Gemini seat is excluded like any other producer conflict.
+func TestValidatorForGeminiProducerAvoidsGoogleSeats(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.CrossLabFirst = []string{"validation"}
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"neon", "sol"}}
+	cfg.Dispatch.Tiers["neon"] = DispatchProfile{Backend: "acp", Model: "gemini-4-neon", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ProducerModel != "gemini-4-neon" || got.ValidatorRelationship != "different-model" {
+		t.Fatalf("wrong producer evidence: %#v", got)
+	}
+	for _, ref := range refsOf(got) {
+		if ref == "neon" {
+			t.Fatalf("Neon seat stayed eligible for Neon's own work: %v", refsOf(got))
+		}
+	}
+	if len(got.Excluded) != 1 || got.Excluded[0].ProfileRef != "neon" || got.Excluded[0].Reason != "producer_model_conflict" {
+		t.Fatalf("lost exclusion evidence: %#v", got.Excluded)
 	}
 }

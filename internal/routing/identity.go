@@ -19,7 +19,7 @@ func stripModelDecoration(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
 	for {
 		previous := model
-		for _, provider := range []string{"openai", "anthropic", "codex", "claude", "claude-code", "moonshot"} {
+		for _, provider := range []string{"openai", "anthropic", "codex", "claude", "claude-code", "moonshot", "google"} {
 			model = strings.TrimPrefix(model, provider+"/")
 			model = strings.TrimPrefix(model, provider+":")
 		}
@@ -64,7 +64,7 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") {
+	if strings.HasPrefix(expanded, "gpt-") || strings.HasPrefix(expanded, "claude-") || strings.HasPrefix(expanded, "kimi-") || strings.HasPrefix(expanded, "kimi/") || strings.HasPrefix(expanded, "gemini-") {
 		return expanded, nil
 	}
 	return "", fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)
@@ -153,6 +153,8 @@ func modelLab(identity string) string {
 		return "anthropic"
 	case strings.HasPrefix(identity, "kimi"):
 		return "moonshot"
+	case strings.HasPrefix(identity, "gemini-"):
+		return "google"
 	}
 	return ""
 }
