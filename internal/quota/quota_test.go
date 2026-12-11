@@ -809,7 +809,7 @@ func TestParseSampleLine_LegacyWeeklyFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Windows) != 1 || s.Windows[0].Key != "seven_day" || s.Windows[0].WindowMinutes != 10080 ||
+	if len(s.Windows) != 1 || s.Windows[0].Key != legacyWeeklyKey || s.Windows[0].WindowMinutes != 10080 ||
 		s.Windows[0].Utilization == nil || *s.Windows[0].Utilization != 0.4 || s.Windows[0].ResetAtMs != 1791460800000 {
 		t.Fatalf("legacy weekly not parsed: %+v", s.Windows)
 	}
@@ -841,31 +841,146 @@ func TestStore_RecordResets_JitteredOverlapIsOneReset(t *testing.T) {
 	}
 }
 
-func TestStore_RecordResets_DedupeAcrossAnchorShiftAndSamplerNames(t *testing.T) {
+func TestStore_RecordResets_SameKeyWithinTenMinutesIsOneReset(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	base := time.Date(2026, 10, 1, 17, 0, 0, 0, time.UTC).UnixMilli()
-	mk := func(key string, minutes int, resetAt int64) Reset {
-		return Reset{Provider: "p", AccountID: "a", WindowKey: key, WindowMinutes: minutes, ResetAtMs: resetAt, Status: StatusUnknown}
+	mk := func(resetAt int64) Reset {
+		return Reset{Provider: "p", AccountID: "a", WindowKey: "five_hour", WindowMinutes: 300, ResetAtMs: resetAt, Status: StatusUnknown}
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk(base)}); err != nil || n != 1 {
+		t.Fatalf("first import: n=%d err=%v", n, err)
 	}
 	// Anchors that differ by 90s (T+45s vs T-45s) are one rollover.
-	if n, err := s.RecordResets(ctx, []Reset{mk("five_hour", 300, base+45_000)}); err != nil || n != 1 {
-		t.Fatalf("n=%d err=%v", n, err)
-	}
-	if n, err := s.RecordResets(ctx, []Reset{mk("five_hour", 300, base-45_000)}); err != nil || n != 0 {
+	if n, err := s.RecordResets(ctx, []Reset{mk(base - 90_000)}); err != nil || n != 0 {
 		t.Fatalf("90s-shifted anchor must dedupe: n=%d err=%v", n, err)
 	}
-	// Legacy and structured names for the same weekly quota are one reset.
-	week := base + 3*24*3600_000
-	if n, err := s.RecordResets(ctx, []Reset{mk("seven_day", 10080, week)}); err != nil || n != 1 {
-		t.Fatalf("n=%d err=%v", n, err)
+	if n, err := s.RecordResets(ctx, []Reset{mk(base + 9*60_000)}); err != nil || n != 0 {
+		t.Fatalf("same key 9 minutes later must dedupe: n=%d err=%v", n, err)
 	}
-	if n, err := s.RecordResets(ctx, []Reset{mk("secondary", 10080, week+20_000)}); err != nil || n != 0 {
-		t.Fatalf("same weekly quota under another name must dedupe: n=%d err=%v", n, err)
+	if n, err := s.RecordResets(ctx, []Reset{mk(base + 11*60_000)}); err != nil || n != 1 {
+		t.Fatalf("same key 11 minutes later must insert: n=%d err=%v", n, err)
 	}
-	// Family windows share a length but are separate quotas.
-	if n, err := s.RecordResets(ctx, []Reset{mk("family:opus", 10080, week), mk("family:sonnet", 10080, week)}); err != nil || n != 2 {
+	rows, err := s.List(ctx, ListOpts{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("want 2 stored resets, got %d (err=%v)", len(rows), err)
+	}
+}
+
+func TestStore_RecordResets_EqualLengthDistinctKeysBothRecord(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	mk := func(key string) Reset {
+		return Reset{Provider: "p", AccountID: "a", WindowKey: key, WindowMinutes: 10080, ResetAtMs: week, Status: StatusUnknown}
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk("primary")}); err != nil || n != 1 {
+		t.Fatalf("primary: n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk("secondary")}); err != nil || n != 1 {
+		t.Fatalf("a distinct slot of equal length must record: n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk("family:opus"), mk("family:sonnet")}); err != nil || n != 2 {
 		t.Fatalf("family windows must stay separate: n=%d err=%v", n, err)
+	}
+}
+
+func TestStore_RecordResets_UnknownRowDoesNotSuppressOtherKey(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	unknown := Reset{Provider: "p", AccountID: "a", WindowKey: "seven_day", WindowMinutes: 10080, ResetAtMs: week, Status: StatusUnknown}
+	if n, err := s.RecordResets(ctx, []Reset{unknown}); err != nil || n != 1 {
+		t.Fatalf("unknown row: n=%d err=%v", n, err)
+	}
+	measured := Reset{Provider: "p", AccountID: "a", WindowKey: "secondary", WindowMinutes: 10080, ResetAtMs: week + 20_000,
+		LeftPct: f64Ptr(35), LastLiveObsMs: i64Ptr(week - 60_000), LastLiveAgeS: i64Ptr(80), Status: StatusMeasured}
+	if n, err := s.RecordResets(ctx, []Reset{measured}); err != nil || n != 1 {
+		t.Fatalf("measured reset under another key must record: n=%d err=%v", n, err)
+	}
+	rows, err := s.List(ctx, ListOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotMeasured bool
+	for _, r := range rows {
+		if r.WindowKey == "secondary" && r.Status == StatusMeasured && r.LeftPct != nil && *r.LeftPct == 35 {
+			gotMeasured = true
+		}
+	}
+	if !gotMeasured {
+		t.Fatalf("measured reset missing: %+v", rows)
+	}
+}
+
+// Legacy sevenDay* fields and the structured weekly slot describe one quota:
+// the same rollover seen through each, in one import or across two, is one row.
+func TestLegacyAndStructuredWeekly_SameResetIsOneRow(t *testing.T) {
+	const obs0 = int64(1790856000000)
+	w1 := obs0 + 30*60_000
+	w2 := w1 + 7*24*3600_000
+	legacyLine := func(obs, reset int64, util float64) string {
+		return fmt.Sprintf(`{"id":"a","provider":"claude","observed_at":%d,"status":"ready","sevenDayUtilization":%g,"sevenDayResetAt":%d}`, obs, util, reset)
+	}
+	structLine := func(obs, reset int64, util float64) string {
+		return fmt.Sprintf(`{"id":"a","provider":"claude","observed_at":%d,"status":"ready","windows":[{"slot":"secondary","windowMinutes":10080,"utilization":%g,"resetAt":%d}]}`, obs, util, reset)
+	}
+	detect := func(lines ...string) []Reset {
+		t.Helper()
+		rows, _, err := DetectResetsFromReader(strings.NewReader(strings.Join(lines, "\n")), time.Now(), DetectOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+
+	// One import that switches from legacy to structured across the reset.
+	mixed := detect(legacyLine(obs0, w1, 0.6), structLine(w1+5*60_000, w2, 0.01))
+	if len(mixed) != 1 || mixed[0].WindowKey != legacyWeeklyKey || mixed[0].ResetAtMs != w1 || mixed[0].Status != StatusMeasured {
+		t.Fatalf("mixed import: want one measured reset at w1, got %+v", mixed)
+	}
+
+	// Two imports, one per format, with the structured estimate 20s off.
+	s := testStore(t)
+	ctx := context.Background()
+	legacyRows := detect(legacyLine(obs0, w1, 0.6), legacyLine(w1+5*60_000, w2, 0.01))
+	structRows := detect(structLine(obs0, w1+20_000, 0.6), structLine(w1+5*60_000, w2, 0.01))
+	if len(legacyRows) != 1 || len(structRows) != 1 {
+		t.Fatalf("each import must detect one reset: legacy=%+v struct=%+v", legacyRows, structRows)
+	}
+	if n, err := s.RecordResets(ctx, legacyRows); err != nil || n != 1 {
+		t.Fatalf("legacy import: n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, structRows); err != nil || n != 0 {
+		t.Fatalf("structured import of the same reset must add nothing: n=%d err=%v", n, err)
+	}
+}
+
+// The dedupe lookup runs under the write lock, so it must be an index range
+// probe, never a scan of the account's history.
+func TestStore_ResetDupQueryUsesIndex(t *testing.T) {
+	s := testStore(t)
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+resetDupSQL, "p", "a", "k", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "; ")
+	if !strings.Contains(joined, "SEARCH") || !strings.Contains(joined, "INDEX") ||
+		!strings.Contains(joined, "window_key=?") || !strings.Contains(joined, "reset_at_ms>") {
+		t.Fatalf("dedupe query must probe an index on key and time range, plan: %s", joined)
 	}
 }
 

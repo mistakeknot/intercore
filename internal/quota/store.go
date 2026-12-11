@@ -33,8 +33,24 @@ func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
 }
 
-// RecordResets inserts detected quota resets using ON CONFLICT DO NOTHING on the
-// (provider, account_id, window_key, reset_at_ms) unique key.
+// resetDupSQL finds a stored reset of the same (provider, account, window_key)
+// within resetDedupeMs: that is the same rollover seen from another import,
+// because the detector anchors a jitter group on its first timestamp and
+// imports that start at different samples can differ by more than
+// resetJitterMs. Real windows are hours long, so no genuine second reset falls
+// this close. Only the exact window_key matches; distinct slots of equal length
+// are distinct quotas. The predicate is an equality prefix plus a range on the
+// UNIQUE(provider, account_id, window_key, reset_at_ms) index, so the lookup
+// stays narrow however much history the account has.
+const resetDupSQL = `
+	SELECT 1 FROM quota_resets
+	WHERE provider = ? AND account_id = ? AND window_key = ?
+	  AND reset_at_ms BETWEEN ? AND ?
+	LIMIT 1`
+
+// RecordResets inserts detected quota resets, skipping any reset that a stored
+// row already covers (see resetDupSQL); ON CONFLICT DO NOTHING on the
+// (provider, account_id, window_key, reset_at_ms) unique key backs that up.
 // It returns the number of newly inserted rows.
 func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 	if len(resets) == 0 {
@@ -84,29 +100,12 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 		) VALUES (?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(provider, account_id, window_key, reset_at_ms) DO NOTHING`
 
-	// A reset within resetDedupeMs of a stored row for the same (provider,
-	// account, window) is the same rollover seen from another import: the
-	// detector anchors a jitter group on its first timestamp, so imports that
-	// start at different samples can differ by more than resetJitterMs. Real
-	// windows are hours long, so no genuine second reset falls this close.
-	// Non-family windows with the same length are one quota whatever the
-	// sampler named them (legacy "seven_day" vs a structured slot).
-	const dupSQL = `
-		SELECT 1 FROM quota_resets
-		WHERE provider = ? AND account_id = ?
-		  AND reset_at_ms BETWEEN ? AND ?
-		  AND (window_key = ?
-		       OR (? > 0 AND window_minutes = ?
-		           AND window_key NOT LIKE 'family:%' AND ? NOT LIKE 'family:%'))
-		LIMIT 1`
-
 	nowUnix := time.Now().Unix()
 	inserted := 0
 	for _, r := range resets {
 		var one int
-		switch err := tx.QueryRowContext(ctx, dupSQL, r.Provider, r.AccountID,
-			r.ResetAtMs-resetDedupeMs, r.ResetAtMs+resetDedupeMs,
-			r.WindowKey, r.WindowMinutes, r.WindowMinutes, r.WindowKey).Scan(&one); {
+		switch err := tx.QueryRowContext(ctx, resetDupSQL, r.Provider, r.AccountID,
+			r.WindowKey, r.ResetAtMs-resetDedupeMs, r.ResetAtMs+resetDedupeMs).Scan(&one); {
 		case err == nil:
 			continue
 		case !errors.Is(err, sql.ErrNoRows):

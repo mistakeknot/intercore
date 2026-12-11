@@ -193,7 +193,9 @@ func ParseSampleLine(line []byte) (Sample, error) {
 
 	// The pool sampler's legacy weekly fields: used only when no structured
 	// weekly window (10080 minutes) is present, so one sample never yields two
-	// readings for the same weekly quota.
+	// readings for the same weekly quota. They are keyed as the structured
+	// weekly slot, so a reset seen once through each yields one series and one
+	// stored row.
 	sevenResetMs, hasSevenReset, err := parseTimestampMs(raw.SevenDayResetAt)
 	if err != nil {
 		return Sample{}, fmt.Errorf("parse sevenDayResetAt: %w", err)
@@ -208,7 +210,7 @@ func ParseSampleLine(line []byte) (Sample, error) {
 		}
 		if !hasWeekly {
 			sample.Windows = append(sample.Windows, WindowReading{
-				Key:           "seven_day",
+				Key:           legacyWeeklyKey,
 				WindowMinutes: 10080,
 				Utilization:   copyFloatPtr(raw.SevenDayUtilization),
 				ResetAtMs:     sevenResetMs,
@@ -270,6 +272,11 @@ func DetectResetsFromReader(r io.Reader, now time.Time, opts DetectOpts) ([]Rese
 	skipped.MalformedLines += parseSkipped.MalformedLines
 	return rows, skipped, nil
 }
+
+// legacyWeeklyKey is the window key given to the legacy sevenDay* weekly
+// fields. Only the Claude account adapter emits them, and its structured
+// weekly (10080-minute) window is the "secondary" slot.
+const legacyWeeklyKey = "secondary"
 
 // resetJitterMs is the tolerance within which differing ResetAtMs values are
 // treated as the same window rather than a reset.
