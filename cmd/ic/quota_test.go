@@ -468,7 +468,7 @@ func TestQuotaObserveBoundedLineOver1MiB(t *testing.T) {
 	reset1 := base.Add(-1 * time.Hour)
 	reset1Next := reset1.Add(5 * time.Hour)
 
-	oversizedLine := `{"id":"acct-huge","padding":"` + strings.Repeat("a", quotaMaxSampleLineBytes+1024) + `"}`
+	oversizedLine := `{"id":"acct-huge","provider":"anthropic","observed_at":1,"status":"ready","fiveHourUtilization":0.5,"fiveHourResetAt":2,"padding":"` + strings.Repeat("a", quotaMaxSampleLineBytes+1024) + `"}`
 	samplesContent := strings.Join([]string{
 		fmt.Sprintf(`{"id":"acct-bounded","provider":"anthropic","observed_at":%d,"status":"ready","fiveHourUtilization":0.20,"fiveHourResetAt":%d}`,
 			reset1.Add(-10*time.Minute).UnixMilli(), reset1.UnixMilli()),
@@ -615,4 +615,20 @@ func TestResolveQuotaSamplesPath(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})
+}
+
+func TestLoadQuotaDisabledAccounts_PoolEnvelope(t *testing.T) {
+	dir := t.TempDir()
+	path := writeQuotaTempFile(t, dir, "env.json", `{"accounts":[{"id":"a","enabled":false},{"id":"b","enabled":true}]}`)
+	got, err := loadQuotaDisabledAccounts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got["a"] || got["b"] || len(got) != 1 {
+		t.Fatalf("envelope not read: %v", got)
+	}
+	bad := writeQuotaTempFile(t, dir, "bad.json", `{"other":[]}`)
+	if _, err := loadQuotaDisabledAccounts(bad); err == nil {
+		t.Fatal("object without accounts must be rejected")
+	}
 }

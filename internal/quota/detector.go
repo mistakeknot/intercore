@@ -104,6 +104,8 @@ type rawSample struct {
 	FiveHourUtilization *float64                    `json:"fiveHourUtilization"`
 	FiveHourResetAt     json.RawMessage             `json:"fiveHourResetAt"`
 	FamilyWeekly        map[string]*rawFamilyWindow `json:"familyWeekly"`
+	SevenDayUtilization *float64                    `json:"sevenDayUtilization"`
+	SevenDayResetAt     json.RawMessage             `json:"sevenDayResetAt"`
 }
 
 // ParseSampleLine parses a single JSON pool sample line into a Sample.
@@ -187,6 +189,32 @@ func ParseSampleLine(line []byte) (Sample, error) {
 			ResetAtMs:     fiveResetMs,
 			ObservedAtMs:  sampleObsMs,
 		})
+	}
+
+	// The pool sampler's legacy weekly fields: used only when no structured
+	// weekly window (10080 minutes) is present, so one sample never yields two
+	// readings for the same weekly quota.
+	sevenResetMs, hasSevenReset, err := parseTimestampMs(raw.SevenDayResetAt)
+	if err != nil {
+		return Sample{}, fmt.Errorf("parse sevenDayResetAt: %w", err)
+	}
+	if raw.SevenDayUtilization != nil || (hasSevenReset && sevenResetMs > 0) {
+		hasWeekly := false
+		for _, w := range sample.Windows {
+			if w.WindowMinutes == 10080 {
+				hasWeekly = true
+				break
+			}
+		}
+		if !hasWeekly {
+			sample.Windows = append(sample.Windows, WindowReading{
+				Key:           "seven_day",
+				WindowMinutes: 10080,
+				Utilization:   copyFloatPtr(raw.SevenDayUtilization),
+				ResetAtMs:     sevenResetMs,
+				ObservedAtMs:  sampleObsMs,
+			})
+		}
 	}
 
 	if len(raw.FamilyWeekly) > 0 {
@@ -381,10 +409,16 @@ func buildReset(provider, accountID, windowKey string, oldResetAtMs int64, oldRe
 		r := oldReadings[i]
 		if r.ObservedAtMs < oldResetAtMs {
 			ageMs := oldResetAtMs - r.ObservedAtMs
-			if ageMs <= maxLiveAgeMs {
-				rc := r
-				cand = &rc
+			if ageMs > maxLiveAgeMs {
+				break
 			}
+			// An expiry snapshot (same timestamps, utilization cleared) must not
+			// hide the last real reading before it.
+			if r.Utilization == nil {
+				continue
+			}
+			rc := r
+			cand = &rc
 			break
 		}
 	}

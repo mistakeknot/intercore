@@ -316,18 +316,30 @@ func loadQuotaDisabledAccounts(path string) (map[string]bool, error) {
 	}
 
 	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return nil, errors.New("expected a JSON array of account objects")
+	if len(trimmed) == 0 || (trimmed[0] != '[' && trimmed[0] != '{') {
+		return nil, errors.New("expected a JSON array of account objects, or an object with an accounts array")
 	}
 
+	// `bb pool account list --json` wraps the accounts in {"accounts": [...]}.
 	var entries []*quotaPoolAccount
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	if err := dec.Decode(&entries); err != nil {
+	if trimmed[0] == '{' {
+		var env struct {
+			Accounts *[]*quotaPoolAccount `json:"accounts"`
+		}
+		if err := dec.Decode(&env); err != nil {
+			return nil, fmt.Errorf("parse JSON: %w", err)
+		}
+		if env.Accounts == nil {
+			return nil, errors.New("object has no accounts array")
+		}
+		entries = *env.Accounts
+	} else if err := dec.Decode(&entries); err != nil {
 		return nil, fmt.Errorf("parse JSON: %w", err)
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, errors.New("unexpected trailing data after JSON array")
+		return nil, errors.New("unexpected trailing data after JSON document")
 	}
 
 	disabled := make(map[string]bool)

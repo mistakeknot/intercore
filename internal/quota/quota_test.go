@@ -781,3 +781,60 @@ func TestStore_RecordResets_RejectsInconsistentStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectResets_ExpirySnapshotKeepsLastLiveReading(t *testing.T) {
+	const minMs = int64(60_000)
+	reset1 := time.Date(2026, 10, 1, 17, 0, 0, 0, time.UTC).UnixMilli()
+	reset2 := reset1 + 300*minMs
+	w := func(obs, resetAt int64, util *float64) Sample {
+		return Sample{ID: "a", Provider: "p", ObservedAtMs: obs, Status: "ready",
+			Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: util, ResetAtMs: resetAt, ObservedAtMs: obs}}}
+	}
+	samples := []Sample{
+		w(reset1-10*minMs, reset1, f64Ptr(0.30)),
+		w(reset1-10*minMs, reset1, nil), // expiry snapshot: same timestamps, utilization cleared
+		w(reset1+5*minMs, reset2, f64Ptr(0.01)),
+	}
+	rows, _ := DetectResets(samples, time.Now(), DetectOpts{})
+	if len(rows) != 1 || rows[0].Status != StatusMeasured || rows[0].LeftPct == nil || !almostEqual(*rows[0].LeftPct, 70, 1e-9) {
+		t.Fatalf("want one measured reset with 70%% left, got %+v", rows)
+	}
+}
+
+func TestParseSampleLine_LegacyWeeklyFields(t *testing.T) {
+	legacy := `{"id":"a","provider":"anthropic","observed_at":1790856000000,"status":"ready","sevenDayUtilization":0.4,"sevenDayResetAt":1791460800000}`
+	s, err := ParseSampleLine([]byte(legacy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Windows) != 1 || s.Windows[0].Key != "seven_day" || s.Windows[0].WindowMinutes != 10080 ||
+		s.Windows[0].Utilization == nil || *s.Windows[0].Utilization != 0.4 || s.Windows[0].ResetAtMs != 1791460800000 {
+		t.Fatalf("legacy weekly not parsed: %+v", s.Windows)
+	}
+	both := `{"id":"a","provider":"anthropic","observed_at":1790856000000,"status":"ready","windows":[{"slot":"primary","windowMinutes":10080,"utilization":0.42,"resetAt":1791460800000}],"sevenDayUtilization":0.4,"sevenDayResetAt":1791460800000}`
+	s, err = ParseSampleLine([]byte(both))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Windows) != 1 || s.Windows[0].Key != "primary" {
+		t.Fatalf("structured weekly must win without a second reading: %+v", s.Windows)
+	}
+}
+
+func TestStore_RecordResets_JitteredOverlapIsOneReset(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 10, 1, 17, 0, 0, 0, time.UTC).UnixMilli()
+	mk := func(resetAt int64) Reset {
+		return Reset{Provider: "p", AccountID: "a", WindowKey: "five_hour", ResetAtMs: resetAt, Status: StatusUnknown}
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk(base)}); err != nil || n != 1 {
+		t.Fatalf("first import: n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk(base + 30_000)}); err != nil || n != 0 {
+		t.Fatalf("overlapping import with a 30s-shifted estimate must add nothing: n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk(base + 5*3600_000)}); err != nil || n != 1 {
+		t.Fatalf("a real next window must still insert: n=%d err=%v", n, err)
+	}
+}

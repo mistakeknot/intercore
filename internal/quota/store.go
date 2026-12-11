@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -83,9 +84,29 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 	}
 	defer stmt.Close()
 
+	// A reset whose reset_at is within resetJitterMs of an existing row for the
+	// same (provider, account, window) is the same rollover seen from another
+	// import (the detector keys a jitter group by its first timestamp).
+	dupStmt, err := tx.PrepareContext(ctx, `
+		SELECT 1 FROM quota_resets
+		WHERE provider = ? AND account_id = ? AND window_key = ?
+		  AND reset_at_ms BETWEEN ? AND ? LIMIT 1`)
+	if err != nil {
+		return 0, fmt.Errorf("record quota resets: prepare dedupe: %w", err)
+	}
+	defer dupStmt.Close()
+
 	nowUnix := time.Now().Unix()
 	inserted := 0
 	for _, r := range resets {
+		var one int
+		switch err := dupStmt.QueryRowContext(ctx, r.Provider, r.AccountID, r.WindowKey,
+			r.ResetAtMs-resetJitterMs, r.ResetAtMs+resetJitterMs).Scan(&one); {
+		case err == nil:
+			continue
+		case !errors.Is(err, sql.ErrNoRows):
+			return 0, fmt.Errorf("record quota resets: dedupe: %w", err)
+		}
 		recordedAt := r.RecordedAt
 		if recordedAt == 0 {
 			recordedAt = nowUnix

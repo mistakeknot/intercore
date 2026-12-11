@@ -408,6 +408,8 @@ ic quota observe [--samples=<path>] [--since=<rfc3339>] [--accounts-json=<path>]
 ic quota unused [--provider=<p>] [--account=<id>] [--days=N] [--limit=N]           List stored resets and per-window summary
 ```
 
+`--samples` defaults to `~/.local/state/pool-quota/samples.jsonl`. `--since` filters reset timestamps only; earlier observations are still read so a reset just after the cutoff is detected. `--accounts-json` takes `bb pool account list --json` output (an object with an `accounts` array) or a bare array. `--days=0` selects all history. Samples may carry the legacy `sevenDay*` weekly fields; they are used only when no structured weekly window is present.
+
 ### Publish
 
 ```
