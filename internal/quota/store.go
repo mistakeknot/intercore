@@ -41,17 +41,49 @@ func NewStore(db *sql.DB) *Store {
 // this close. Only the exact window_key matches; distinct slots of equal length
 // are distinct quotas. The predicate is an equality prefix plus a range on the
 // UNIQUE(provider, account_id, window_key, reset_at_ms) index, so the lookup
-// stays narrow however much history the account has.
+// stays narrow however much history the account has. A measured row sorts
+// first: if one covers the rollover, nothing is written; otherwise an unknown
+// row may be upgraded (see upgradeSQL).
 const resetDupSQL = `
-	SELECT 1 FROM quota_resets
+	SELECT id, status FROM quota_resets
 	WHERE provider = ? AND account_id = ? AND window_key = ?
 	  AND reset_at_ms BETWEEN ? AND ?
+	ORDER BY status = 'measured' DESC, reset_at_ms
 	LIMIT 1`
 
-// RecordResets inserts detected quota resets, skipping any reset that a stored
-// row already covers (see resetDupSQL); ON CONFLICT DO NOTHING on the
-// (provider, account_id, window_key, reset_at_ms) unique key backs that up.
-// It returns the number of newly inserted rows.
+// upgradeSQL turns a stored unknown reset into a measured one when another
+// import of the same rollover carries the measurement, as when a sampler
+// switches field formats mid-window and the two formats estimate the reset a
+// few minutes apart. The stored reset_at_ms is kept, so the unique key never
+// moves; the measurement fields are stored as measured. The status guard keeps
+// a measured row from ever being overwritten.
+const upgradeSQL = `
+	UPDATE quota_resets SET
+		left_pct = ?, last_live_obs_ms = ?, last_live_age_s = ?,
+		status = 'measured',
+		window_minutes = COALESCE(NULLIF(?, 0), window_minutes),
+		recorded_at = ?
+	WHERE id = ? AND status = 'unknown'`
+
+// legacyRowsSQL lists rows that an earlier revision of the detector wrote for
+// the legacy weekly fields under window_key "seven_day". The detector now keys
+// them as legacyWeeklyKey; see normalizeLegacyWeekly. The provider equality
+// prefix uses idx_quota_resets_provider_window_reset.
+const legacyRowsSQL = `
+	SELECT id, account_id, reset_at_ms, left_pct, last_live_obs_ms,
+		last_live_age_s, status, recorded_at
+	FROM quota_resets
+	WHERE provider = ? AND window_key = 'seven_day' AND window_minutes = 10080
+	ORDER BY account_id, reset_at_ms, id`
+
+// RecordResets inserts detected quota resets. A reset that a stored row of the
+// same quota already covers (see resetDupSQL) is not inserted; if the stored
+// row is unknown and the incoming reset is measured, the stored row is
+// upgraded in place. ON CONFLICT DO NOTHING on the (provider, account_id,
+// window_key, reset_at_ms) unique key backs the lookup up. Before writing, it
+// normalizes legacy weekly rows of the batch's providers (see
+// normalizeLegacyWeekly). It returns the number of newly inserted rows;
+// upgrades are not counted.
 func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 	if len(resets) == 0 {
 		return 0, nil
@@ -92,6 +124,18 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 	}
 	defer tx.Rollback()
 
+	nowUnix := time.Now().Unix()
+	seenProvider := make(map[string]bool)
+	for _, r := range resets {
+		if seenProvider[r.Provider] {
+			continue
+		}
+		seenProvider[r.Provider] = true
+		if err := normalizeLegacyWeekly(ctx, tx, r.Provider); err != nil {
+			return 0, fmt.Errorf("record quota resets: normalize legacy weekly: %w", err)
+		}
+	}
+
 	const insertSQL = `
 		INSERT INTO quota_resets (
 			provider, account_id, window_key, window_minutes,
@@ -100,20 +144,19 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 		) VALUES (?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(provider, account_id, window_key, reset_at_ms) DO NOTHING`
 
-	nowUnix := time.Now().Unix()
 	inserted := 0
 	for _, r := range resets {
-		var one int
-		switch err := tx.QueryRowContext(ctx, resetDupSQL, r.Provider, r.AccountID,
-			r.WindowKey, r.ResetAtMs-resetDedupeMs, r.ResetAtMs+resetDedupeMs).Scan(&one); {
-		case err == nil:
-			continue
-		case !errors.Is(err, sql.ErrNoRows):
-			return 0, fmt.Errorf("record quota resets: dedupe: %w", err)
-		}
 		recordedAt := r.RecordedAt
 		if recordedAt == 0 {
 			recordedAt = nowUnix
+		}
+		covered, err := mergeIntoCovering(ctx, tx, r.Provider, r.AccountID, r.WindowKey, r.ResetAtMs,
+			r.WindowMinutes, r.LeftPct, r.LastLiveObsMs, r.LastLiveAgeS, recordedAt)
+		if err != nil {
+			return 0, fmt.Errorf("record quota resets: dedupe: %w", err)
+		}
+		if covered {
+			continue
 		}
 		result, err := tx.ExecContext(ctx, insertSQL,
 			r.Provider,
@@ -141,6 +184,103 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 		return 0, fmt.Errorf("record quota resets: commit: %w", err)
 	}
 	return inserted, nil
+}
+
+// mergeIntoCovering looks for a stored row of the same quota within
+// resetDedupeMs of resetAtMs. It reports false when there is none. When there
+// is one, it reports true and, if that row is unknown and leftPct is non-nil
+// (a measured reset), upgrades the row to the measured values. A measured
+// stored row is never changed, and an unknown reset never changes anything.
+func mergeIntoCovering(ctx context.Context, tx *db.ImmediateTx, provider, accountID, windowKey string,
+	resetAtMs int64, windowMinutes int, leftPct *float64, lastLiveObsMs, lastLiveAgeS *int64,
+	recordedAt int64) (bool, error) {
+	var id int64
+	var status string
+	err := tx.QueryRowContext(ctx, resetDupSQL, provider, accountID, windowKey,
+		resetAtMs-resetDedupeMs, resetAtMs+resetDedupeMs).Scan(&id, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if status == StatusMeasured || leftPct == nil {
+		return true, nil
+	}
+	if _, err := tx.ExecContext(ctx, upgradeSQL,
+		toNullFloat64(leftPct),
+		toNullInt64(lastLiveObsMs),
+		toNullInt64(lastLiveAgeS),
+		windowMinutes,
+		recordedAt,
+		id,
+	); err != nil {
+		return true, fmt.Errorf("upgrade unknown reset: %w", err)
+	}
+	return true, nil
+}
+
+// normalizeLegacyWeekly rewrites provider's rows that an earlier revision of
+// the detector stored under window_key "seven_day" (window_minutes 10080) to
+// legacyWeeklyKey, the key the detector now gives the same quota, so a replay
+// does not count one rollover under both keys. A legacy row with no
+// legacyWeeklyKey row of the same account within resetDedupeMs is renamed;
+// nothing else can hold that key and time, so the unique index holds.
+// Otherwise the legacy row is merged into that row by the same rules as an
+// incoming reset (a measured legacy row upgrades an unknown one) and deleted.
+// Once no legacy rows remain it only runs the empty lookup, so it is
+// idempotent.
+func normalizeLegacyWeekly(ctx context.Context, tx *db.ImmediateTx, provider string) error {
+	type legacyRow struct {
+		id, resetAtMs, recordedAt int64
+		accountID, status         string
+		leftPct                   sql.NullFloat64
+		lastLiveObsMs             sql.NullInt64
+		lastLiveAgeS              sql.NullInt64
+	}
+	rows, err := tx.QueryContext(ctx, legacyRowsSQL, provider)
+	if err != nil {
+		return err
+	}
+	var legacy []legacyRow
+	for rows.Next() {
+		var lr legacyRow
+		if err := rows.Scan(&lr.id, &lr.accountID, &lr.resetAtMs, &lr.leftPct,
+			&lr.lastLiveObsMs, &lr.lastLiveAgeS, &lr.status, &lr.recordedAt); err != nil {
+			rows.Close()
+			return err
+		}
+		legacy = append(legacy, lr)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, lr := range legacy {
+		var leftPct *float64
+		if lr.status == StatusMeasured {
+			leftPct = fromNullFloat64(lr.leftPct)
+		}
+		covered, err := mergeIntoCovering(ctx, tx, provider, lr.accountID, legacyWeeklyKey, lr.resetAtMs,
+			10080, leftPct, fromNullInt64(lr.lastLiveObsMs), fromNullInt64(lr.lastLiveAgeS), lr.recordedAt)
+		if err != nil {
+			return err
+		}
+		if covered {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM quota_resets WHERE id = ?`, lr.id); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE quota_resets SET window_key = ? WHERE id = ?`,
+			legacyWeeklyKey, lr.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // List returns quota reset rows matching the given filters, newest reset first.

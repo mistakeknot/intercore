@@ -889,7 +889,7 @@ func TestStore_RecordResets_UnknownRowDoesNotSuppressOtherKey(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
-	unknown := Reset{Provider: "p", AccountID: "a", WindowKey: "seven_day", WindowMinutes: 10080, ResetAtMs: week, Status: StatusUnknown}
+	unknown := Reset{Provider: "p", AccountID: "a", WindowKey: "primary", WindowMinutes: 10080, ResetAtMs: week, Status: StatusUnknown}
 	if n, err := s.RecordResets(ctx, []Reset{unknown}); err != nil || n != 1 {
 		t.Fatalf("unknown row: n=%d err=%v", n, err)
 	}
@@ -953,6 +953,256 @@ func TestLegacyAndStructuredWeekly_SameResetIsOneRow(t *testing.T) {
 	}
 	if n, err := s.RecordResets(ctx, structRows); err != nil || n != 0 {
 		t.Fatalf("structured import of the same reset must add nothing: n=%d err=%v", n, err)
+	}
+}
+
+func measuredReset(key string, resetAt int64, left float64) Reset {
+	return Reset{Provider: "p", AccountID: "a", WindowKey: key, WindowMinutes: 10080, ResetAtMs: resetAt,
+		LeftPct: f64Ptr(left), LastLiveObsMs: i64Ptr(resetAt - 600_000), LastLiveAgeS: i64Ptr(600), Status: StatusMeasured}
+}
+
+func unknownReset(key string, resetAt int64) Reset {
+	return Reset{Provider: "p", AccountID: "a", WindowKey: key, WindowMinutes: 10080, ResetAtMs: resetAt, Status: StatusUnknown}
+}
+
+func listAll(t *testing.T, s *Store) []Reset {
+	t.Helper()
+	rows, err := s.List(context.Background(), ListOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// An unknown row stored first is upgraded in place by a measured import of
+// the same rollover; its reset time and unique key do not move.
+func TestStore_RecordResets_MeasuredUpgradesUnknown(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	if n, err := s.RecordResets(ctx, []Reset{unknownReset("secondary", week)}); err != nil || n != 1 {
+		t.Fatalf("unknown: n=%d err=%v", n, err)
+	}
+	m := measuredReset("secondary", week+2*60_000, 30)
+	m.RecordedAt = 1791000000
+	if n, err := s.RecordResets(ctx, []Reset{m}); err != nil || n != 0 {
+		t.Fatalf("measured upgrade must insert nothing: n=%d err=%v", n, err)
+	}
+	rows := listAll(t, s)
+	if len(rows) != 1 {
+		t.Fatalf("want one row, got %+v", rows)
+	}
+	r := rows[0]
+	if r.Status != StatusMeasured || r.LeftPct == nil || *r.LeftPct != 30 || r.ResetAtMs != week ||
+		r.LastLiveObsMs == nil || *r.LastLiveObsMs != *m.LastLiveObsMs ||
+		r.LastLiveAgeS == nil || *r.LastLiveAgeS != 600 || r.RecordedAt != 1791000000 || r.WindowMinutes != 10080 {
+		t.Fatalf("want the unknown row upgraded to the measurement at the stored time, got %+v", r)
+	}
+	// Another measured import of the same rollover changes nothing.
+	if n, err := s.RecordResets(ctx, []Reset{measuredReset("secondary", week-60_000, 80)}); err != nil || n != 0 {
+		t.Fatalf("second measured: n=%d err=%v", n, err)
+	}
+	if rows := listAll(t, s); len(rows) != 1 || *rows[0].LeftPct != 30 {
+		t.Fatalf("a measured row must not be replaced, got %+v", rows)
+	}
+}
+
+// A measured row is never replaced by an unknown import, and an unknown
+// import never inserts beside it.
+func TestStore_RecordResets_UnknownLeavesMeasured(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	m := measuredReset("secondary", week, 42)
+	m.RecordedAt = 1791000000
+	if n, err := s.RecordResets(ctx, []Reset{m}); err != nil || n != 1 {
+		t.Fatalf("measured: n=%d err=%v", n, err)
+	}
+	u := unknownReset("secondary", week+3*60_000)
+	u.RecordedAt = 1792000000
+	if n, err := s.RecordResets(ctx, []Reset{u}); err != nil || n != 0 {
+		t.Fatalf("unknown: n=%d err=%v", n, err)
+	}
+	rows := listAll(t, s)
+	if len(rows) != 1 {
+		t.Fatalf("want one row, got %+v", rows)
+	}
+	r := rows[0]
+	if r.Status != StatusMeasured || *r.LeftPct != 42 || r.ResetAtMs != week || r.RecordedAt != 1791000000 {
+		t.Fatalf("measured row changed: %+v", r)
+	}
+}
+
+// A sampler that switches from the legacy weekly fields to the structured
+// window shortly before a reset gives the detector two estimates of that reset
+// further apart than its jitter tolerance: an unknown one from the stale legacy
+// reading and a measured one from the structured reading. The store keeps one
+// measured row.
+func TestFormatSwitchBeforeReset_KeepsMeasurement(t *testing.T) {
+	w1 := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	w2 := w1 + 2*60_000 + 7*24*3600_000
+	legacy := fmt.Sprintf(`{"id":"a","provider":"claude","observed_at":%d,"status":"ready","sevenDayUtilization":0.6,"sevenDayResetAt":%d}`,
+		w1-2*3600_000, w1)
+	structLine := func(obs, reset int64, util float64) string {
+		return fmt.Sprintf(`{"id":"a","provider":"claude","observed_at":%d,"status":"ready","windows":[{"slot":"secondary","windowMinutes":10080,"utilization":%g,"resetAt":%d}]}`, obs, util, reset)
+	}
+	lines := strings.Join([]string{legacy, structLine(w1-10*60_000, w1+2*60_000, 0.7), structLine(w1+5*60_000, w2, 0.01)}, "\n")
+	resets, _, err := DetectResetsFromReader(strings.NewReader(lines), time.Now(), DetectOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resets) != 2 || resets[0].Status != StatusUnknown || resets[1].Status != StatusMeasured {
+		t.Fatalf("detector: want unknown then measured, got %+v", resets)
+	}
+
+	s := testStore(t)
+	ctx := context.Background()
+	if n, err := s.RecordResets(ctx, resets); err != nil || n != 1 {
+		t.Fatalf("record: n=%d err=%v", n, err)
+	}
+	rows := listAll(t, s)
+	if len(rows) != 1 || rows[0].Status != StatusMeasured || rows[0].LeftPct == nil || !almostEqual(*rows[0].LeftPct, 30, 1e-9) ||
+		rows[0].WindowKey != legacyWeeklyKey || rows[0].ResetAtMs != w1 {
+		t.Fatalf("want one measured row at the first estimate, got %+v", rows)
+	}
+	sum := Summarize(rows)
+	if len(sum) != 1 || sum[0].Count != 1 || sum[0].Measured != 1 {
+		t.Fatalf("summary: %+v", sum)
+	}
+}
+
+// insertRaw writes a row directly, as an earlier revision of the detector and
+// store would have.
+func insertRaw(t *testing.T, s *Store, provider, key string, minutes int, resetAt int64, left *float64) {
+	t.Helper()
+	status := StatusUnknown
+	var obs, age *int64
+	if left != nil {
+		status = StatusMeasured
+		obs, age = i64Ptr(resetAt-600_000), i64Ptr(600)
+	}
+	if _, err := s.db.Exec(`INSERT INTO quota_resets (provider, account_id, window_key, window_minutes,
+		reset_at_ms, left_pct, last_live_obs_ms, last_live_age_s, status, recorded_at)
+		VALUES (?, 'a', ?, ?, ?, ?, ?, ?, ?, 1)`,
+		provider, key, minutes, resetAt, toNullFloat64(left), toNullInt64(obs), toNullInt64(age), status); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Rows an earlier revision stored under "seven_day" are the weekly slot now
+// keyed legacyWeeklyKey: a replay must not count one rollover under both keys.
+func TestStore_RecordResets_NormalizesLegacyWeeklyKey(t *testing.T) {
+	ctx := context.Background()
+	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	five := Reset{Provider: "p", AccountID: "a", WindowKey: "five_hour", WindowMinutes: 300, ResetAtMs: week + 3600_000, Status: StatusUnknown}
+
+	cases := []struct {
+		name       string
+		seed       func(s *Store)
+		replay     []Reset
+		wantLeft   *float64
+		wantInsert int
+	}{
+		{"lone legacy row is renamed", func(s *Store) { insertRaw(t, s, "p", "seven_day", 10080, week, f64Ptr(55)) },
+			[]Reset{five}, f64Ptr(55), 1},
+		{"measured legacy, unknown replay", func(s *Store) { insertRaw(t, s, "p", "seven_day", 10080, week, f64Ptr(55)) },
+			[]Reset{unknownReset("secondary", week+90_000)}, f64Ptr(55), 0},
+		{"unknown legacy, measured replay", func(s *Store) { insertRaw(t, s, "p", "seven_day", 10080, week, nil) },
+			[]Reset{measuredReset("secondary", week+5*60_000, 20)}, f64Ptr(20), 0},
+		{"measured legacy beside unknown secondary", func(s *Store) {
+			insertRaw(t, s, "p", "seven_day", 10080, week, f64Ptr(55))
+			insertRaw(t, s, "p", "secondary", 10080, week+60_000, nil)
+		}, []Reset{five}, f64Ptr(55), 1},
+		{"unknown legacy beside measured secondary", func(s *Store) {
+			insertRaw(t, s, "p", "seven_day", 10080, week, nil)
+			insertRaw(t, s, "p", "secondary", 10080, week, f64Ptr(66))
+		}, []Reset{five}, f64Ptr(66), 1},
+		{"unknown legacy beside unknown secondary", func(s *Store) {
+			insertRaw(t, s, "p", "seven_day", 10080, week, nil)
+			insertRaw(t, s, "p", "secondary", 10080, week-60_000, nil)
+		}, []Reset{five}, nil, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testStore(t)
+			tc.seed(s)
+			if n, err := s.RecordResets(ctx, tc.replay); err != nil || n != tc.wantInsert {
+				t.Fatalf("record: n=%d err=%v", n, err)
+			}
+			var weekly []Reset
+			for _, r := range listAll(t, s) {
+				if r.WindowKey == "seven_day" {
+					t.Fatalf("legacy row left behind: %+v", r)
+				}
+				if r.WindowKey == "secondary" {
+					weekly = append(weekly, r)
+				}
+			}
+			if len(weekly) != 1 {
+				t.Fatalf("want one weekly row, got %+v", weekly)
+			}
+			got := weekly[0]
+			if (tc.wantLeft == nil) != (got.LeftPct == nil) || (tc.wantLeft != nil && *got.LeftPct != *tc.wantLeft) {
+				t.Fatalf("weekly row left_pct: got %+v, want %v", got, tc.wantLeft)
+			}
+			if (got.Status == StatusMeasured) != (got.LeftPct != nil) {
+				t.Fatalf("status inconsistent with left_pct: %+v", got)
+			}
+			for _, sm := range Summarize(listAll(t, s)) {
+				if sm.WindowKey == "secondary" && sm.Count != 1 {
+					t.Fatalf("summary counts the rollover %d times", sm.Count)
+				}
+			}
+		})
+	}
+}
+
+// Normalization renames only "seven_day" rows of 10080 minutes for the
+// providers being recorded, merges only within the same provider and account,
+// and is a no-op on a second run.
+func TestStore_RecordResets_LegacyNormalizationIsScopedAndIdempotent(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	week := time.Date(2026, 10, 4, 17, 0, 0, 0, time.UTC).UnixMilli()
+	insertRaw(t, s, "p", "seven_day", 10080, week, nil)
+	insertRaw(t, s, "p", "seven_day", 300, week+30_000, nil)
+	insertRaw(t, s, "p", "primary", 10080, week, f64Ptr(10))
+	insertRaw(t, s, "q", "seven_day", 10080, week, nil)
+	insertRaw(t, s, "q", "secondary", 10080, week, f64Ptr(70))
+
+	snapshot := func() map[string]string {
+		out := map[string]string{}
+		for _, r := range listAll(t, s) {
+			left := "nil"
+			if r.LeftPct != nil {
+				left = fmt.Sprint(*r.LeftPct)
+			}
+			out[fmt.Sprintf("%s/%s/%d/%d", r.Provider, r.WindowKey, r.WindowMinutes, r.ResetAtMs)] = r.Status + ":" + left
+		}
+		return out
+	}
+
+	five := Reset{Provider: "p", AccountID: "a", WindowKey: "five_hour", WindowMinutes: 300, ResetAtMs: week + 3600_000, Status: StatusUnknown}
+	if n, err := s.RecordResets(ctx, []Reset{five}); err != nil || n != 1 {
+		t.Fatalf("first: n=%d err=%v", n, err)
+	}
+	first := snapshot()
+	want := map[string]string{
+		fmt.Sprintf("p/secondary/10080/%d", week):        "unknown:nil",
+		fmt.Sprintf("p/seven_day/300/%d", week+30_000):   "unknown:nil",
+		fmt.Sprintf("p/primary/10080/%d", week):          "measured:10",
+		fmt.Sprintf("q/seven_day/10080/%d", week):        "unknown:nil",
+		fmt.Sprintf("q/secondary/10080/%d", week):        "measured:70",
+		fmt.Sprintf("p/five_hour/300/%d", week+3600_000): "unknown:nil",
+	}
+	if fmt.Sprint(first) != fmt.Sprint(want) {
+		t.Fatalf("after first run:\n got %v\nwant %v", first, want)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{five}); err != nil || n != 0 {
+		t.Fatalf("second: n=%d err=%v", n, err)
+	}
+	if second := snapshot(); fmt.Sprint(second) != fmt.Sprint(first) {
+		t.Fatalf("second run changed rows:\n got %v\nwant %v", second, first)
 	}
 }
 
