@@ -22,6 +22,9 @@ type Store struct {
 	db *sql.DB
 }
 
+// MaxListLimit is the largest row count List returns.
+const MaxListLimit = 1_000_000
+
 // NewStore creates a quota reset store backed by db.
 func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
@@ -48,6 +51,12 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 		if r.Status != StatusMeasured && r.Status != StatusUnknown {
 			return 0, fmt.Errorf("record quota resets: row %d: invalid status %q", i, r.Status)
 		}
+		if r.ResetAtMs <= 0 {
+			return 0, fmt.Errorf("record quota resets: row %d: reset_at_ms must be positive", i)
+		}
+		if (r.Status == StatusMeasured) != (r.LeftPct != nil) {
+			return 0, fmt.Errorf("record quota resets: row %d: status %q inconsistent with left_pct", i, r.Status)
+		}
 		if r.LeftPct != nil {
 			v := *r.LeftPct
 			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
@@ -63,11 +72,12 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 	defer tx.Rollback()
 
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT OR IGNORE INTO quota_resets (
+		INSERT INTO quota_resets (
 			provider, account_id, window_key, window_minutes,
 			reset_at_ms, left_pct, last_live_obs_ms, last_live_age_s,
 			status, recorded_at
-		) VALUES (?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)`)
+		) VALUES (?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(provider, account_id, window_key, reset_at_ms) DO NOTHING`)
 	if err != nil {
 		return 0, fmt.Errorf("record quota resets: prepare: %w", err)
 	}
@@ -138,6 +148,9 @@ func (s *Store) List(ctx context.Context, opts ListOpts) ([]Reset, error) {
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = 1000
+	}
+	if limit > MaxListLimit {
+		limit = MaxListLimit
 	}
 	query += " LIMIT ?"
 	args = append(args, limit)

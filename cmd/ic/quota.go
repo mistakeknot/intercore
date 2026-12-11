@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -94,7 +93,6 @@ func cmdQuotaObserve(ctx context.Context, args []string) int {
 		t, err := time.Parse(time.RFC3339Nano, sinceArg)
 		if err != nil {
 			slog.Error("quota observe: invalid --since (use RFC3339)", "error", err)
-			fmt.Fprintf(os.Stderr, "ic: quota observe: invalid --since (use RFC3339): %v\n", err)
 			return 3
 		}
 		sinceMs = t.UnixMilli()
@@ -114,29 +112,33 @@ func cmdQuotaObserve(ctx context.Context, args []string) int {
 	samplesPath, err := resolveQuotaSamplesPath(samplesArg, hasSamples)
 	if err != nil {
 		slog.Error("quota observe: cannot resolve samples path", "error", err)
-		fmt.Fprintf(os.Stderr, "ic: quota observe: %v\n", err)
 		return 2
 	}
 
 	file, err := os.Open(samplesPath)
 	if err != nil {
 		slog.Error("quota observe: cannot open samples file", "path", samplesPath, "error", err)
-		fmt.Fprintf(os.Stderr, "ic: quota observe: open samples: %v\n", err)
 		return 2
 	}
-	samples, parseSkipped, err := readQuotaSamplesBounded(file, quotaMaxSampleLineBytes)
+	samples, parseSkipped, err := quota.ReadSamplesBounded(file, quotaMaxSampleLineBytes)
 	_ = file.Close()
 	if err != nil {
 		slog.Error("quota observe: cannot read samples file", "path", samplesPath, "error", err)
-		fmt.Fprintf(os.Stderr, "ic: quota observe: read samples: %v\n", err)
 		return 2
 	}
 
-	if hasSince {
-		samples = filterQuotaSamplesSince(samples, sinceMs)
-	}
-
+	// Detect over the full stream so resets that straddle --since keep their
+	// pre-reset readings; --since then filters the detected resets.
 	resets, skipped := quota.DetectResets(samples, time.Now(), detectOpts)
+	if hasSince {
+		kept := resets[:0]
+		for _, r := range resets {
+			if r.ResetAtMs >= sinceMs {
+				kept = append(kept, r)
+			}
+		}
+		resets = kept
+	}
 	skipped.MalformedLines += parseSkipped.MalformedLines
 
 	d, err := openDB()
@@ -240,7 +242,18 @@ func cmdQuotaUnused(ctx context.Context, args []string) int {
 		resets = []quota.Reset{}
 	}
 
-	summary := quota.Summarize(resets)
+	// Summarize the full --days window, not the --limit-truncated rows.
+	summaryRows := resets
+	if len(resets) >= limit {
+		all := opts
+		all.Limit = quota.MaxListLimit
+		summaryRows, err = store.List(ctx, all)
+		if err != nil {
+			slog.Error("quota unused: summary list failed", "error", err)
+			return 2
+		}
+	}
+	summary := quota.Summarize(summaryRows)
 	if summary == nil {
 		summary = []quota.Summary{}
 	}
@@ -335,120 +348,6 @@ func loadQuotaDisabledAccounts(path string) (map[string]bool, error) {
 		}
 	}
 	return disabled, nil
-}
-
-// readQuotaSamplesBounded parses JSONL sample lines from r while bounding
-// memory per line to maxLineBytes. Any line longer than maxLineBytes (excluding
-// trailing line endings) is drained and counted in Skipped.MalformedLines.
-func readQuotaSamplesBounded(r io.Reader, maxLineBytes int) ([]quota.Sample, quota.Skipped, error) {
-	br := bufio.NewReaderSize(r, 64*1024)
-	var samples []quota.Sample
-	var skipped quota.Skipped
-
-	for {
-		line, tooLong, err := readQuotaBoundedLine(br, maxLineBytes)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, skipped, err
-		}
-		if tooLong {
-			skipped.MalformedLines++
-		} else {
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 {
-				s, parseErr := quota.ParseSampleLine(trimmed)
-				if parseErr != nil {
-					skipped.MalformedLines++
-				} else {
-					samples = append(samples, s)
-				}
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-	}
-	return samples, skipped, nil
-}
-
-func readQuotaBoundedLine(br *bufio.Reader, maxBytes int) ([]byte, bool, error) {
-	var buf []byte
-	tooLong := false
-	for {
-		chunk, err := br.ReadSlice('\n')
-		if err == nil {
-			chunk = chunk[:len(chunk)-1]
-			if !tooLong {
-				if len(buf)+len(chunk) > maxBytes+1 {
-					tooLong = true
-					buf = nil
-				} else {
-					buf = append(buf, chunk...)
-					if len(buf) > 0 && buf[len(buf)-1] == '\r' {
-						buf = buf[:len(buf)-1]
-					}
-					if len(buf) > maxBytes {
-						tooLong = true
-						buf = nil
-					}
-				}
-			}
-			return buf, tooLong, nil
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			if !tooLong {
-				if len(buf)+len(chunk) > maxBytes+1 {
-					tooLong = true
-					buf = nil
-				} else {
-					buf = append(buf, chunk...)
-				}
-			}
-			continue
-		}
-		if errors.Is(err, io.EOF) {
-			if !tooLong {
-				if len(buf)+len(chunk) > maxBytes+1 {
-					tooLong = true
-					buf = nil
-				} else {
-					buf = append(buf, chunk...)
-					if len(buf) > 0 && buf[len(buf)-1] == '\r' {
-						buf = buf[:len(buf)-1]
-					}
-					if len(buf) > maxBytes {
-						tooLong = true
-						buf = nil
-					}
-				}
-			}
-			return buf, tooLong, io.EOF
-		}
-		return nil, false, err
-	}
-}
-
-func filterQuotaSamplesSince(samples []quota.Sample, sinceMs int64) []quota.Sample {
-	filtered := make([]quota.Sample, 0, len(samples))
-	for _, s := range samples {
-		if s.ObservedAtMs > 0 {
-			if s.ObservedAtMs < sinceMs {
-				continue
-			}
-			filtered = append(filtered, s)
-			continue
-		}
-		var kept []quota.WindowReading
-		for _, w := range s.Windows {
-			if w.ObservedAtMs >= sinceMs {
-				kept = append(kept, w)
-			}
-		}
-		if len(kept) > 0 {
-			s.Windows = kept
-			filtered = append(filtered, s)
-		}
-	}
-	return filtered
 }
 
 func printQuotaObserveText(w io.Writer, out quotaObserveOutput) {

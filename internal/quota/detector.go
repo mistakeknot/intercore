@@ -1,7 +1,6 @@
 package quota
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -181,10 +180,11 @@ func ParseSampleLine(line []byte) (Sample, error) {
 	}
 	if raw.FiveHourUtilization != nil || (hasFiveReset && fiveResetMs > 0) {
 		sample.Windows = append(sample.Windows, WindowReading{
-			Key:          "five_hour",
-			Utilization:  copyFloatPtr(raw.FiveHourUtilization),
-			ResetAtMs:    fiveResetMs,
-			ObservedAtMs: sampleObsMs,
+			Key:           "five_hour",
+			WindowMinutes: 300,
+			Utilization:   copyFloatPtr(raw.FiveHourUtilization),
+			ResetAtMs:     fiveResetMs,
+			ObservedAtMs:  sampleObsMs,
 		})
 	}
 
@@ -227,27 +227,7 @@ func ParseSampleLine(line []byte) (Sample, error) {
 // counted in Skipped.MalformedLines rather than aborting the stream; blank
 // lines are ignored. Only underlying read errors are returned.
 func ParseSampleLines(r io.Reader) ([]Sample, Skipped, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-
-	var samples []Sample
-	var skipped Skipped
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		s, err := ParseSampleLine(line)
-		if err != nil {
-			skipped.MalformedLines++
-			continue
-		}
-		samples = append(samples, s)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, skipped, fmt.Errorf("scan sample lines: %w", err)
-	}
-	return samples, skipped, nil
+	return ReadSamplesBounded(r, MaxSampleLineBytes)
 }
 
 // DetectResetsFromReader parses JSONL samples from r and detects quota resets.
@@ -261,6 +241,13 @@ func DetectResetsFromReader(r io.Reader, now time.Time, opts DetectOpts) ([]Rese
 	skipped.MalformedLines += parseSkipped.MalformedLines
 	return rows, skipped, nil
 }
+
+// resetJitterMs is the tolerance within which differing ResetAtMs values are
+// treated as the same window rather than a reset.
+const resetJitterMs = 60_000
+
+// MaxSampleLineBytes bounds memory per JSONL sample line.
+const MaxSampleLineBytes = 1 << 20
 
 type seriesKey struct {
 	provider  string
@@ -355,12 +342,15 @@ func DetectResets(samples []Sample, now time.Time, opts DetectOpts) (rows []Rese
 
 		for i := 1; i < len(readings); i++ {
 			r := readings[i]
-			if r.ResetAtMs > currResetAt {
+			delta := r.ResetAtMs - currResetAt
+			if delta >= -resetJitterMs && delta <= resetJitterMs {
+				// Same window: resetAt is recomputed from now+remaining by some
+				// providers and wobbles by seconds.
+				windowReadings = append(windowReadings, r)
+			} else if delta > 0 {
 				rows = append(rows, buildReset(k.provider, k.accountID, k.windowKey, currResetAt, windowReadings, recordedAt))
 				currResetAt = r.ResetAtMs
 				windowReadings = []WindowReading{r}
-			} else if r.ResetAtMs == currResetAt {
-				windowReadings = append(windowReadings, r)
 			}
 		}
 	}

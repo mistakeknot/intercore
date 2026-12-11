@@ -721,3 +721,60 @@ func TestStructJSON_NoEmailOrLabel(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectResets_JitterIsNotAReset(t *testing.T) {
+	const minMs = int64(60_000)
+	reset1 := time.Date(2026, 10, 1, 17, 0, 0, 0, time.UTC).UnixMilli()
+	reset2 := reset1 + 300*minMs
+	mk := func(obs, resetAt int64, util float64) Sample {
+		return Sample{ID: "a", Provider: "p", ObservedAtMs: obs, Status: "ready",
+			Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(util), ResetAtMs: resetAt, ObservedAtMs: obs}}}
+	}
+	samples := []Sample{
+		mk(reset1-50*minMs, reset1, 0.10),
+		mk(reset1-40*minMs, reset1+1000, 0.20), // +1s wobble
+		mk(reset1-10*minMs, reset1-1000, 0.30), // back -1s
+		mk(reset1+5*minMs, reset2, 0.01),
+	}
+	rows, _ := DetectResets(samples, time.Now(), DetectOpts{})
+	if len(rows) != 1 {
+		t.Fatalf("want 1 reset, got %d: %+v", len(rows), rows)
+	}
+	if rows[0].Status != StatusMeasured || rows[0].LeftPct == nil || !almostEqual(*rows[0].LeftPct, 70, 1e-9) {
+		t.Fatalf("want measured 70%% left from last live reading, got %+v", rows[0])
+	}
+}
+
+func TestParseSampleLines_OversizedLineDrainedNotFatal(t *testing.T) {
+	big := `{"id":"x","pad":"` + strings.Repeat("a", 5<<20) + `"}`
+	good := `{"id":"a","provider":"p","status":"ready","observedAt":"2026-10-01T12:00:00Z","fiveHourUtilization":0.5,"fiveHourResetAt":"2026-10-01T17:00:00Z"}`
+	samples, skipped, err := ParseSampleLines(strings.NewReader(big + "\n" + good + "\n"))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if len(samples) != 1 || skipped.MalformedLines != 1 {
+		t.Fatalf("want 1 sample and 1 malformed, got %d / %d", len(samples), skipped.MalformedLines)
+	}
+	if samples[0].Windows[0].WindowMinutes != 300 {
+		t.Fatalf("five_hour WindowMinutes = %d, want 300", samples[0].Windows[0].WindowMinutes)
+	}
+}
+
+func TestStore_RecordResets_RejectsInconsistentStatus(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	base := Reset{Provider: "p", AccountID: "a", WindowKey: "five_hour", ResetAtMs: 1000}
+	bad1 := base
+	bad1.Status = StatusUnknown
+	bad1.LeftPct = f64Ptr(50)
+	bad2 := base
+	bad2.Status = StatusMeasured
+	bad3 := base
+	bad3.Status = StatusUnknown
+	bad3.ResetAtMs = 0
+	for i, r := range []Reset{bad1, bad2, bad3} {
+		if _, err := s.RecordResets(ctx, []Reset{r}); err == nil {
+			t.Fatalf("case %d: want error", i)
+		}
+	}
+}
