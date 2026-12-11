@@ -30,7 +30,7 @@ func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
 }
 
-// RecordResets inserts detected quota resets using INSERT OR IGNORE on the
+// RecordResets inserts detected quota resets using ON CONFLICT DO NOTHING on the
 // (provider, account_id, window_key, reset_at_ms) unique key.
 // It returns the number of newly inserted rows.
 func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {

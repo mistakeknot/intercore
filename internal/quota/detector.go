@@ -98,6 +98,7 @@ type rawSample struct {
 	Provider            string                      `json:"provider"`
 	TS                  json.RawMessage             `json:"ts"`
 	ObservedAt          json.RawMessage             `json:"observed_at"`
+	ObservedAtCamel     json.RawMessage             `json:"observedAt"`
 	Status              string                      `json:"status"`
 	Windows             []*rawWindow                `json:"windows"`
 	FiveHourUtilization *float64                    `json:"fiveHourUtilization"`
@@ -128,7 +129,7 @@ func ParseSampleLine(line []byte) (Sample, error) {
 		return Sample{}, errors.New("parse sample: missing provider")
 	}
 
-	obsMs, hasObs, err := parseTimestampMs(raw.ObservedAt)
+	obsMs, hasObs, err := parseTimestampMs(firstRaw(raw.ObservedAt, raw.ObservedAtCamel))
 	if err != nil {
 		return Sample{}, fmt.Errorf("parse sample observed_at: %w", err)
 	}
@@ -520,4 +521,14 @@ func copyFloatPtr(p *float64) *float64 {
 	}
 	v := *p
 	return &v
+}
+
+// firstRaw returns the first non-empty, non-null raw JSON value.
+func firstRaw(vals ...json.RawMessage) json.RawMessage {
+	for _, v := range vals {
+		if len(v) > 0 && string(v) != "null" {
+			return v
+		}
+	}
+	return nil
 }

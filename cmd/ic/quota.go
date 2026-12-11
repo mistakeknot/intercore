@@ -55,7 +55,6 @@ func cmdQuota(ctx context.Context, args []string) int {
 	case "unused":
 		return cmdQuotaUnused(ctx, args[1:])
 	default:
-		slog.Error("quota: unknown subcommand", "subcommand", args[0])
 		fmt.Fprintf(os.Stderr, "ic: quota: unknown subcommand %q (expected: observe, unused)\n", args[0])
 		return 3
 	}
@@ -102,7 +101,6 @@ func cmdQuotaObserve(ctx context.Context, args []string) int {
 	if hasAccounts {
 		disabled, err := loadQuotaDisabledAccounts(accountsArg)
 		if err != nil {
-			slog.Error("quota observe: invalid --accounts-json", "error", err)
 			fmt.Fprintf(os.Stderr, "ic: quota observe: --accounts-json: %v\n", err)
 			return 3
 		}

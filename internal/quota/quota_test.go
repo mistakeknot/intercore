@@ -747,13 +747,16 @@ func TestDetectResets_JitterIsNotAReset(t *testing.T) {
 
 func TestParseSampleLines_OversizedLineDrainedNotFatal(t *testing.T) {
 	big := `{"id":"x","pad":"` + strings.Repeat("a", 5<<20) + `"}`
-	good := `{"id":"a","provider":"p","status":"ready","observedAt":"2026-10-01T12:00:00Z","fiveHourUtilization":0.5,"fiveHourResetAt":"2026-10-01T17:00:00Z"}`
+	good := `{"id":"a","provider":"p","status":"ready","observed_at":"2026-10-01T12:00:00Z","fiveHourUtilization":0.5,"fiveHourResetAt":"2026-10-01T17:00:00Z"}`
 	samples, skipped, err := ParseSampleLines(strings.NewReader(big + "\n" + good + "\n"))
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
 	if len(samples) != 1 || skipped.MalformedLines != 1 {
 		t.Fatalf("want 1 sample and 1 malformed, got %d / %d", len(samples), skipped.MalformedLines)
+	}
+	if samples[0].ObservedAtMs == 0 || samples[0].Windows[0].ObservedAtMs == 0 {
+		t.Fatalf("observedAt not parsed: %+v", samples[0])
 	}
 	if samples[0].Windows[0].WindowMinutes != 300 {
 		t.Fatalf("five_hour WindowMinutes = %d, want 300", samples[0].Windows[0].WindowMinutes)

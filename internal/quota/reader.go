@@ -11,6 +11,9 @@ import (
 // memory per line to maxLineBytes. Any line longer than maxLineBytes (excluding
 // trailing line endings) is drained and counted in Skipped.MalformedLines.
 func ReadSamplesBounded(r io.Reader, maxLineBytes int) ([]Sample, Skipped, error) {
+	if maxLineBytes <= 0 {
+		maxLineBytes = MaxSampleLineBytes
+	}
 	br := bufio.NewReaderSize(r, 64*1024)
 	var samples []Sample
 	var skipped Skipped

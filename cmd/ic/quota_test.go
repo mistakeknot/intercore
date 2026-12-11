@@ -341,6 +341,21 @@ func TestQuotaObserveAndUnusedEndToEnd(t *testing.T) {
 		t.Fatalf("filtered resets = %+v, want 1 row for acct-normal", filtered.Resets)
 	}
 
+	// --limit truncates rows but not the summary over the whole window.
+	rc, out, errOut = captureQuotaIO(t, func() int {
+		return cmdQuota(ctx, []string{"unused", "--limit=1"})
+	})
+	if rc != 0 {
+		t.Fatalf("unused --limit=1 rc = %d, stderr = %s", rc, errOut)
+	}
+	var limited quotaUnusedOutput
+	if err := json.Unmarshal([]byte(out), &limited); err != nil {
+		t.Fatalf("unmarshal limited unused: %v", err)
+	}
+	if len(limited.Resets) != 1 || len(limited.Summary) != 1 || limited.Summary[0].Count != 2 || limited.Summary[0].Measured != 1 || limited.Summary[0].Unknown != 1 {
+		t.Fatalf("limited = %+v, want 1 row but summary count=2 measured=1 unknown=1", limited)
+	}
+
 	// Empty filter result emits JSON arrays [], not null.
 	rc, out, errOut = captureQuotaIO(t, func() int {
 		return cmdQuota(ctx, []string{"unused", "--provider=other"})
@@ -379,7 +394,7 @@ func TestQuotaObserveSinceFilter(t *testing.T) {
 	oldResetNext := oldReset.Add(5 * time.Hour)
 	newReset := base.Add(-1 * time.Hour)
 	newResetNext := newReset.Add(5 * time.Hour)
-	since := base.Add(-3 * time.Hour)
+	since := newReset.Add(-5 * time.Minute) // straddles the pre-reset reading at newReset-10m
 
 	samplesContent := strings.Join([]string{
 		// Old reset: observed before --since, must be dropped.
@@ -427,6 +442,9 @@ func TestQuotaObserveSinceFilter(t *testing.T) {
 	}
 	if len(unused.Resets) != 1 {
 		t.Fatalf("len(resets) = %d, want 1", len(unused.Resets))
+	}
+	if unused.Resets[0].Status != quota.StatusMeasured || unused.Resets[0].LeftPct == nil || math.Abs(*unused.Resets[0].LeftPct-75.0) > 1e-6 {
+		t.Errorf("straddling reset = %+v, want measured with 75%% left", unused.Resets[0])
 	}
 	if unused.Resets[0].ResetAtMs != newReset.UnixMilli() {
 		t.Errorf("stored reset_at_ms = %d, want newReset %d", unused.Resets[0].ResetAtMs, newReset.UnixMilli())
