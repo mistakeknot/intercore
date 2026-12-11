@@ -23,6 +23,11 @@ func stripModelDecoration(model string) string {
 			model = strings.TrimPrefix(model, provider+"/")
 			model = strings.TrimPrefix(model, provider+":")
 		}
+		// kimi/ is a provider wrapper only around a full kimi-code/ ID; kimi/k3
+		// is left for the configured alias to expand.
+		if strings.HasPrefix(model, "kimi/kimi-code/") {
+			model = strings.TrimPrefix(model, "kimi/")
+		}
 		if model == previous {
 			break
 		}
@@ -64,7 +69,12 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if knownModelFamily(expanded) && identityGrammar.MatchString(expanded) {
+	// A seated lab's identity must also name its family: a spelling such as
+	// gpt-6.3-astra.latest passes the character grammar, names no family, and
+	// would differ from every seat, so the same model could review itself.
+	// Gemini has no per-line families; producer_lab_conflict covers it.
+	if knownModelFamily(expanded) && identityGrammar.MatchString(expanded) &&
+		(modelFamily(expanded) != "" || modelLab(expanded) == "google") {
 		return expanded, nil
 	}
 	return "", fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)

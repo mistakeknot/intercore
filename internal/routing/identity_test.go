@@ -550,7 +550,10 @@ func TestModelFamily(t *testing.T) {
 // differ from every seat, so the same model could review its own work.
 func TestCanonicalIdentityRejectsUnknownDecorations(t *testing.T) {
 	r := NewResolver(crossLabConfig())
-	for _, bad := range []string{"gpt-6.3-astra@20261211", "gpt-6.3-astra:latest", "gpt-6.3-astra latest", "claude-opus-5-5#1"} {
+	// The second group passes the character grammar but names no family, so it
+	// would still differ from every seat (gpt-6.3-astra re-review, 2026-12-11).
+	for _, bad := range []string{"gpt-6.3-astra@20261211", "gpt-6.3-astra:latest", "gpt-6.3-astra latest", "claude-opus-5-5#1",
+		"gpt-6.3-astra.latest", "gpt-6.3-astra.20261211", "gpt-6.3-astra/current", "gpt-6.3-astra/20261211", "gpt-", "claude-opus"} {
 		if got, err := r.CanonicalModelIdentity(bad); err == nil {
 			t.Errorf("CanonicalModelIdentity(%q) = %q, want an error", bad, got)
 		}
@@ -558,9 +561,14 @@ func TestCanonicalIdentityRejectsUnknownDecorations(t *testing.T) {
 			t.Errorf("producer %q was admitted for review", bad)
 		}
 	}
-	for _, good := range []string{"gpt-6.3-astra-2026-12-11", "openai/gpt-6.3-astra", "claude-opus-5-5[1m]", "kimi-code/k3"} {
-		if _, err := r.CanonicalModelIdentity(good); err != nil {
-			t.Errorf("CanonicalModelIdentity(%q): %v", good, err)
+	for good, want := range map[string]string{
+		"gpt-6.3-astra-2026-12-11": "gpt-6.3-astra", "openai/gpt-6.3-astra": "gpt-6.3-astra",
+		"claude-opus-5-5[1m]": "claude-opus-5-5", "kimi-code/k3": "kimi-code/k3",
+		// The Kimi provider wrapper is normalized, not refused: base ic accepted it.
+		"kimi/kimi-code/k3": "kimi-code/k3", "gemini-4-neon": "gemini-4-neon",
+	} {
+		if got, err := r.CanonicalModelIdentity(good); err != nil || got != want {
+			t.Errorf("CanonicalModelIdentity(%q) = %q, %v; want %q", good, got, err, want)
 		}
 	}
 }

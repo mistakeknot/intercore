@@ -184,10 +184,10 @@ exit: 0
 
 === model=kimi/kimi-code/k3
 $ ic --json route identity --policy=<SANDBOX>/plugin/config/routing.yaml --model=kimi/kimi-code/k3
-exit: 1
+exit: 0
 --- stdout
+{"family":"moonshot/kimi","model_identity":"kimi-code/k3"}
 --- stderr
-{"time":"<TIME>","level":"ERROR","msg":"route identity","error":"unknown model identity \"kimi/kimi-code/k3\": configure dispatch.model_aliases with a concrete model ID"}
 
 
 === model=moonshot/kimi-code/k3
@@ -248,10 +248,10 @@ exit: 1
 
 === model=gpt-
 $ ic --json route identity --policy=<SANDBOX>/plugin/config/routing.yaml --model=gpt-
-exit: 0
+exit: 1
 --- stdout
-{"family":"","model_identity":"gpt-"}
 --- stderr
+{"time":"<TIME>","level":"ERROR","msg":"route identity","error":"unknown model identity \"gpt-\": configure dispatch.model_aliases with a concrete model ID"}
 
 
 === model=
