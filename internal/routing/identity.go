@@ -64,7 +64,7 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if knownModelFamily(expanded) {
+	if knownModelFamily(expanded) && identityGrammar.MatchString(expanded) {
 		return expanded, nil
 	}
 	return "", fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)
@@ -138,6 +138,16 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 			}
 			continue
 		}
+		// mk-5qvgh: another version of the producer's own model is not an
+		// independent reviewer either (gpt-6.2-astra on gpt-6.3-astra work).
+		// The exact match above keeps its own reason so older receipts read alike.
+		if producer != "" && modelFamily(identity) != "" && modelFamily(identity) == modelFamily(resolved.ProducerModel) {
+			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_family_conflict"})
+			if i == 0 {
+				resolved.FallbackReason = "producer_family_conflict"
+			}
+			continue
+		}
 		// A Gemini producer is never reviewed by any Google seat, not only the
 		// same model: the Gemini line is one lab's output, and the review tool
 		// treats lab independence as the point for it.
@@ -179,6 +189,54 @@ type CandidateReorder struct {
 	From []string `json:"from"`
 	To   []string `json:"to"`
 }
+
+// identityGrammar is the one spelling a canonical identity may have once
+// providers, context tags, aliases and dated snapshots are removed: lowercase
+// name tokens joined by dots and dashes, with at most one vendor path segment
+// (kimi-code/k3). Anything else, such as gpt-6.3-astra@20261211 or
+// gpt-6.3-astra:latest, fails closed: modelFamily could not parse it, so it
+// would differ from every seat and slip past both producer-conflict checks.
+var identityGrammar = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?:/[a-z0-9][a-z0-9.-]*)?$`)
+
+var (
+	gptFamily    = regexp.MustCompile(`^gpt-\d+(?:\.\d+)*-([a-z]+)(?:-|$)`)
+	gptBase      = regexp.MustCompile(`^gpt-\d+(?:\.\d+)*$`)
+	gptOSS       = regexp.MustCompile(`^gpt-oss(?:-|$)`)
+	claudeFamily = regexp.MustCompile(`^claude-([a-z]+)-\d`)
+	claudeLegacy = regexp.MustCompile(`^claude-\d+(?:[.-]\d+)*-([a-z]+)(?:-|$)`)
+	kimiFamily   = regexp.MustCompile(`^kimi(?:-code)?[/-]`)
+)
+
+// modelFamily names a model line across its versions ("openai/astra" for
+// gpt-6.2-astra and gpt-6.3-astra), or "" when the identity names no line.
+// The line is the first name token after the version, so a variant such as
+// gpt-5.3-codex-spark shares its parent's family: over-matching only removes
+// reviewers, never admits one. Clavain's tests compare its partition with
+// config/roster-families.yaml through `ic route identity --json`.
+func modelFamily(identity string) string {
+	switch {
+	case gptOSS.MatchString(identity):
+		return "openai/oss"
+	case gptBase.MatchString(identity):
+		return "openai/gpt"
+	}
+	if m := gptFamily.FindStringSubmatch(identity); m != nil {
+		return "openai/" + m[1]
+	}
+	if m := claudeFamily.FindStringSubmatch(identity); m != nil {
+		return "anthropic/" + m[1]
+	}
+	if m := claudeLegacy.FindStringSubmatch(identity); m != nil {
+		return "anthropic/" + m[1]
+	}
+	if kimiFamily.MatchString(identity) {
+		return "moonshot/kimi"
+	}
+	return ""
+}
+
+// ModelFamily is modelFamily for callers outside the package.
+func ModelFamily(identity string) string { return modelFamily(identity) }
 
 // modelLab names the lab behind a canonical model identity, or "" if unknown.
 func modelLab(identity string) string {

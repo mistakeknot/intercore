@@ -73,7 +73,9 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 			return 1
 		}
 		if flagJSON {
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"model_identity": model})
+			// family lets Clavain check its roster-families.yaml partition
+			// against the one review admission actually uses (mk-5qvgh).
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"model_identity": model, "family": routing.ModelFamily(model)})
 		} else {
 			fmt.Println(model)
 		}

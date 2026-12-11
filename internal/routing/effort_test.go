@@ -15,6 +15,8 @@ func TestEffortOrderBackendCapabilities(t *testing.T) {
 		{"codex", "gpt-6.1-sol", []string{"low", "medium", "high", "xhigh"}},
 		{"codex", "gpt-6.2-sol", []string{"low", "medium", "high", "xhigh"}},
 		{"codex", "gpt-6.2-astra", []string{"low", "medium", "high", "xhigh"}},
+		{"codex", "gpt-6.3-astra", []string{"low", "medium", "high", "xhigh"}},
+		{"codex", "gpt-6.4-astra", nil}, {"main", "gpt-6.3-astra", nil},
 		{"claude", "claude-opus-5", []string{"medium", "high"}},
 		{"claude", "claude-sonnet-5", []string{"medium", "high"}},
 		{"kimi", "kimi-code/k3", []string{"high"}},
@@ -40,6 +42,7 @@ func TestApplyEffortFloorBackendOrder(t *testing.T) {
 	}{
 		{"codex", "gpt-6-astra", "medium", "high", "high", false},
 		{"codex", "gpt-6-astra", "xhigh", "high", "xhigh", false},
+		{"codex", "gpt-6.3-astra", "medium", "high", "high", false},
 		{"claude", "claude-opus-5", "medium", "high", "high", false},
 		{"claude", "claude-opus-5", "high", "low", "high", false},
 		{"kimi", "kimi-code/k3", "high", "medium", "high", false},

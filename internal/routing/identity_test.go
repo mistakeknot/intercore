@@ -495,3 +495,85 @@ func TestDatedGeminiNamesAreAcceptedLikeOtherFamilies(t *testing.T) {
 		}
 	}
 }
+
+// mk-5qvgh: another version of the producer's own model is not an independent
+// reviewer. A GPT-6.3 Astra producer drops a GPT-6.2 Astra seat (family
+// conflict) but keeps Sol, which is the same lab and a different family.
+func TestProducerFamilyConflictExcludesOtherVersions(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"astra62", "sol"}}
+	cfg.Dispatch.Tiers["astra62"] = DispatchProfile{Backend: "codex", Model: "gpt-6.2-astra", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-6.3-astra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := refsOf(got); slices.Contains(refs, "astra62") || !slices.Contains(refs, "sol") {
+		t.Fatalf("order %v: an older Astra may not review Astra work, Sol may", refs)
+	}
+	found := false
+	for _, e := range got.Excluded {
+		found = found || (e.ProfileRef == "astra62" && e.Reason == "producer_family_conflict")
+	}
+	if !found {
+		t.Fatalf("lost exclusion evidence: %#v", got.Excluded)
+	}
+	// The exact model keeps its own reason.
+	got, err = NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-6.2-astra")
+	if err != nil || len(got.Excluded) == 0 || got.Excluded[0].ProfileRef != "astra62" || got.Excluded[0].Reason != "producer_model_conflict" {
+		t.Fatalf("exact match must stay producer_model_conflict: %#v err %v", got.Excluded, err)
+	}
+}
+
+func TestModelFamily(t *testing.T) {
+	for id, want := range map[string]string{
+		"gpt-6.3-astra": "openai/astra", "gpt-6.2-astra": "openai/astra", "gpt-6-astra": "openai/astra",
+		"gpt-6.2-sol": "openai/sol", "gpt-6.2-luna": "openai/luna",
+		// The line is the first name token, so a variant shares its parent's
+		// family. Over-matching only removes reviewers; it never admits one.
+		"gpt-5.3-codex-spark": "openai/codex", "gpt-9-fixture-a": "openai/fixture",
+		"gpt-5.4": "openai/gpt", "gpt-5.5": "openai/gpt", "gpt-oss-120b": "openai/oss",
+		"claude-opus-5-5": "anthropic/opus", "claude-opus-5": "anthropic/opus", "claude-fable-5-2": "anthropic/fable",
+		// The older Claude spelling puts the version first.
+		"claude-3-5-sonnet": "anthropic/sonnet", "claude-3.5-sonnet": "anthropic/sonnet", "claude-3-opus": "anthropic/opus",
+		"kimi-code/k3": "moonshot/kimi", "kimi-k4": "moonshot/kimi", "kimi/k3": "moonshot/kimi",
+		"gemini-4-neon": "", "": "",
+	} {
+		if got := modelFamily(id); got != want {
+			t.Errorf("modelFamily(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// mk-5qvgh review (gpt-6.3-astra, 2026-12-11): an identity the family rule
+// cannot parse must not reach review admission. A decorated spelling such as
+// gpt-6.3-astra@20261211 used to canonicalize to itself, match no family and
+// differ from every seat, so the same model could review its own work.
+func TestCanonicalIdentityRejectsUnknownDecorations(t *testing.T) {
+	r := NewResolver(crossLabConfig())
+	for _, bad := range []string{"gpt-6.3-astra@20261211", "gpt-6.3-astra:latest", "gpt-6.3-astra latest", "claude-opus-5-5#1"} {
+		if got, err := r.CanonicalModelIdentity(bad); err == nil {
+			t.Errorf("CanonicalModelIdentity(%q) = %q, want an error", bad, got)
+		}
+		if _, err := r.ResolveDispatchRoleForProducer("validation", bad); err == nil {
+			t.Errorf("producer %q was admitted for review", bad)
+		}
+	}
+	for _, good := range []string{"gpt-6.3-astra-2026-12-11", "openai/gpt-6.3-astra", "claude-opus-5-5[1m]", "kimi-code/k3"} {
+		if _, err := r.CanonicalModelIdentity(good); err != nil {
+			t.Errorf("CanonicalModelIdentity(%q): %v", good, err)
+		}
+	}
+}
+
+func TestLegacyClaudeSpellingIsSameFamily(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["sonnet55"] = DispatchProfile{Backend: "claude", Model: "claude-sonnet-5-5", ReasoningEffort: "high"}
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"sonnet55", "sol"}}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-3-5-sonnet-20241022")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(refsOf(got), "sonnet55") {
+		t.Fatalf("order %v: a Sonnet seat may not review Sonnet work under the older spelling", refsOf(got))
+	}
+}
