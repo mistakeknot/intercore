@@ -5,7 +5,7 @@ Complete `ic` command reference, flags, and exit codes.
 ## Architecture
 
 ```
-cmd/ic/          CLI entry point + 20 subcommand files (run, dispatch, gate, lock, events, coordination, scheduler, lane, discovery, portfolio, cost, interspect, agency, action, config, publish, route, landed, session, situation)
+cmd/ic/          CLI entry point + 21 subcommand files (run, dispatch, gate, lock, events, coordination, scheduler, lane, discovery, portfolio, cost, interspect, agency, action, config, publish, route, landed, session, situation, quota)
 internal/        30 packages — key ones: db/, state/, dispatch/, phase/, event/, coordination/, scheduler/, lane/, discovery/, portfolio/, budget/, lock/, agency/, redaction/, publish/
 lib-intercore.sh Bash wrappers for hooks (45 functions)
 ```
@@ -398,6 +398,17 @@ ic receipt verify <receipt_id> [--keys=<dir>]   Exit 0=valid, 1=not found, 2=bad
 ic receipt verify --since=<dur>                  Bulk verify; JSONL summary
 ic receipt keygen --agent=<id> [--keys=<dir>] [--epoch=<id>] [--force]   (epoch defaults to the current calendar quarter)
 ```
+
+### Quota
+
+Unused-quota meter: ingest account-pool samples, detect window resets, and report unspent quota.
+
+```
+ic quota observe [--samples=<path>] [--since=<rfc3339>] [--accounts-json=<path>]   Parse samples and record detected resets
+ic quota unused [--provider=<p>] [--account=<id>] [--days=N] [--limit=N]           List stored resets and per-window summary
+```
+
+`--samples` defaults to `$POOL_QUOTA_DIR/samples.jsonl` when `POOL_QUOTA_DIR` is set, else `~/.local/state/pool-quota/samples.jsonl`. `--since` filters reset timestamps only; earlier observations are still read so a reset just after the cutoff is detected. `--accounts-json` takes `bb pool account list --json` output (an object with an `accounts` array) or a bare array. `--days=0` selects all history. Samples may carry the legacy `sevenDay*` weekly fields; they are used only when no structured weekly window is present.
 
 ### Publish
 

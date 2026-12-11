@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -377,8 +378,8 @@ func assertShape041(t *testing.T, d *DB) {
 	if claimCols != "status,not_before,priority,created_at" {
 		t.Errorf("claim index columns = %q", claimCols)
 	}
-	if v := str(t, d.db, "PRAGMA user_version"); v != "41" {
-		t.Errorf("user_version = %s, want 41", v)
+	if v := str(t, d.db, "PRAGMA user_version"); v != strconv.Itoa(currentSchemaVersion) {
+		t.Errorf("user_version = %s, want %d", v, currentSchemaVersion)
 	}
 	// claim_token is unique across attempts.
 	mustExec(t, d.db, `INSERT INTO scheduler_jobs (id, status, spawn_opts, created_at, updated_at) VALUES ('shape-a','running','{}',1,1),('shape-b','running','{}',1,1)`)
@@ -415,8 +416,8 @@ var upgradePaths = map[string]func(t *testing.T, d *DB){
 		if err != nil {
 			t.Fatalf("Migrator.Run: %v", err)
 		}
-		if n != 1 {
-			t.Fatalf("Migrator applied %d migrations, want 1 (041)", n)
+		if n != 2 {
+			t.Fatalf("Migrator applied %d migrations, want 2 (041, 042)", n)
 		}
 	},
 }
@@ -654,8 +655,8 @@ func TestMigrateBackupIsWALSafe(t *testing.T) {
 		t.Error("the backup must be the pre-migration state")
 	}
 	// The live DB migrated.
-	if got := str(t, d.db, "PRAGMA user_version"); got != "41" {
-		t.Errorf("live user_version = %q, want 41", got)
+	if got := str(t, d.db, "PRAGMA user_version"); got != strconv.Itoa(currentSchemaVersion) {
+		t.Errorf("live user_version = %q, want %d", got, currentSchemaVersion)
 	}
 }
 
