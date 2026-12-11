@@ -84,7 +84,7 @@ Registered contract types cover: coordination, dispatch, phase/run, runtrack, sc
 
 ## CLI Commands (Summary)
 
-21 subcommand files covering:
+22 subcommand files covering:
 
 | Domain | Commands |
 |--------|----------|
@@ -108,6 +108,7 @@ Registered contract types cover: coordination, dispatch, phase/run, runtrack, sc
 | Route | `route model/batch/dispatch/table/record/list/prune/restore` |
 | Landed | `landed record/list/revert/summary` |
 | Session | `session start/attribute/end/current/list/tokens` |
+| Quota | `quota observe/unused` |
 
 ## Exit Codes
 

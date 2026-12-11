@@ -194,6 +194,8 @@ func main() {
 		exitCode = cmdSituation(ctx, subArgs)
 	case "receipt":
 		exitCode = cmdReceipt(ctx, subArgs)
+	case "quota":
+		exitCode = cmdQuota(ctx, subArgs)
 	default:
 		slog.Error("unknown command", "command", subcommand)
 		printUsage()
@@ -358,6 +360,8 @@ Commands:
   receipt verify <receipt_id>   Verify a signed action receipt (exit 0=valid,1=not-found,2=bad-sig,3=bad-schema,4=unknown-key)
   receipt verify --since=<dur>  Bulk-verify recent receipts; JSONL summary
   receipt keygen --agent=<id>   Provision/rotate an agent signing key
+  quota observe [--samples=<path>] [--since=<rfc3339>] [--accounts-json=<path>]  Ingest pool samples and record resets
+  quota unused [--provider=<p>] [--account=<id>] [--days=N] [--limit=N]  List recorded quota resets and summary
   compat status                 Show migration status
   compat check <key>            Check if key has data in DB
 
