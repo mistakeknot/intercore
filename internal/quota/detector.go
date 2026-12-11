@@ -275,6 +275,10 @@ func DetectResetsFromReader(r io.Reader, now time.Time, opts DetectOpts) ([]Rese
 // treated as the same window rather than a reset.
 const resetJitterMs = 60_000
 
+// resetDedupeMs is the store-level window within which two resets of the same
+// quota are one rollover (see RecordResets).
+const resetDedupeMs = 10 * 60_000
+
 // MaxSampleLineBytes bounds memory per JSONL sample line.
 const MaxSampleLineBytes = 1 << 20
 

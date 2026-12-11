@@ -8,6 +8,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/mistakeknot/intercore/internal/db"
 )
 
 // ListOpts filters quota reset queries.
@@ -66,42 +68,45 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 		}
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	// Immediate: the dedupe read below must not start a deferred read snapshot
+	// that a concurrent writer can invalidate (SQLITE_BUSY_SNAPSHOT).
+	tx, err := db.BeginImmediate(ctx, s.db)
 	if err != nil {
 		return 0, fmt.Errorf("record quota resets: begin: %w", err)
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.PrepareContext(ctx, `
+	const insertSQL = `
 		INSERT INTO quota_resets (
 			provider, account_id, window_key, window_minutes,
 			reset_at_ms, left_pct, last_live_obs_ms, last_live_age_s,
 			status, recorded_at
 		) VALUES (?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(provider, account_id, window_key, reset_at_ms) DO NOTHING`)
-	if err != nil {
-		return 0, fmt.Errorf("record quota resets: prepare: %w", err)
-	}
-	defer stmt.Close()
+		ON CONFLICT(provider, account_id, window_key, reset_at_ms) DO NOTHING`
 
-	// A reset whose reset_at is within resetJitterMs of an existing row for the
-	// same (provider, account, window) is the same rollover seen from another
-	// import (the detector keys a jitter group by its first timestamp).
-	dupStmt, err := tx.PrepareContext(ctx, `
+	// A reset within resetDedupeMs of a stored row for the same (provider,
+	// account, window) is the same rollover seen from another import: the
+	// detector anchors a jitter group on its first timestamp, so imports that
+	// start at different samples can differ by more than resetJitterMs. Real
+	// windows are hours long, so no genuine second reset falls this close.
+	// Non-family windows with the same length are one quota whatever the
+	// sampler named them (legacy "seven_day" vs a structured slot).
+	const dupSQL = `
 		SELECT 1 FROM quota_resets
-		WHERE provider = ? AND account_id = ? AND window_key = ?
-		  AND reset_at_ms BETWEEN ? AND ? LIMIT 1`)
-	if err != nil {
-		return 0, fmt.Errorf("record quota resets: prepare dedupe: %w", err)
-	}
-	defer dupStmt.Close()
+		WHERE provider = ? AND account_id = ?
+		  AND reset_at_ms BETWEEN ? AND ?
+		  AND (window_key = ?
+		       OR (? > 0 AND window_minutes = ?
+		           AND window_key NOT LIKE 'family:%' AND ? NOT LIKE 'family:%'))
+		LIMIT 1`
 
 	nowUnix := time.Now().Unix()
 	inserted := 0
 	for _, r := range resets {
 		var one int
-		switch err := dupStmt.QueryRowContext(ctx, r.Provider, r.AccountID, r.WindowKey,
-			r.ResetAtMs-resetJitterMs, r.ResetAtMs+resetJitterMs).Scan(&one); {
+		switch err := tx.QueryRowContext(ctx, dupSQL, r.Provider, r.AccountID,
+			r.ResetAtMs-resetDedupeMs, r.ResetAtMs+resetDedupeMs,
+			r.WindowKey, r.WindowMinutes, r.WindowMinutes, r.WindowKey).Scan(&one); {
 		case err == nil:
 			continue
 		case !errors.Is(err, sql.ErrNoRows):
@@ -111,7 +116,7 @@ func (s *Store) RecordResets(ctx context.Context, resets []Reset) (int, error) {
 		if recordedAt == 0 {
 			recordedAt = nowUnix
 		}
-		result, err := stmt.ExecContext(ctx,
+		result, err := tx.ExecContext(ctx, insertSQL,
 			r.Provider,
 			r.AccountID,
 			r.WindowKey,

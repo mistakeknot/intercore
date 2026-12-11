@@ -3,9 +3,11 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -836,5 +838,78 @@ func TestStore_RecordResets_JitteredOverlapIsOneReset(t *testing.T) {
 	}
 	if n, err := s.RecordResets(ctx, []Reset{mk(base + 5*3600_000)}); err != nil || n != 1 {
 		t.Fatalf("a real next window must still insert: n=%d err=%v", n, err)
+	}
+}
+
+func TestStore_RecordResets_DedupeAcrossAnchorShiftAndSamplerNames(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 10, 1, 17, 0, 0, 0, time.UTC).UnixMilli()
+	mk := func(key string, minutes int, resetAt int64) Reset {
+		return Reset{Provider: "p", AccountID: "a", WindowKey: key, WindowMinutes: minutes, ResetAtMs: resetAt, Status: StatusUnknown}
+	}
+	// Anchors that differ by 90s (T+45s vs T-45s) are one rollover.
+	if n, err := s.RecordResets(ctx, []Reset{mk("five_hour", 300, base+45_000)}); err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk("five_hour", 300, base-45_000)}); err != nil || n != 0 {
+		t.Fatalf("90s-shifted anchor must dedupe: n=%d err=%v", n, err)
+	}
+	// Legacy and structured names for the same weekly quota are one reset.
+	week := base + 3*24*3600_000
+	if n, err := s.RecordResets(ctx, []Reset{mk("seven_day", 10080, week)}); err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if n, err := s.RecordResets(ctx, []Reset{mk("secondary", 10080, week+20_000)}); err != nil || n != 0 {
+		t.Fatalf("same weekly quota under another name must dedupe: n=%d err=%v", n, err)
+	}
+	// Family windows share a length but are separate quotas.
+	if n, err := s.RecordResets(ctx, []Reset{mk("family:opus", 10080, week), mk("family:sonnet", 10080, week)}); err != nil || n != 2 {
+		t.Fatalf("family windows must stay separate: n=%d err=%v", n, err)
+	}
+}
+
+// RecordResets reads (dedupe) and then writes. A deferred transaction that does
+// so fails at once with SQLITE_BUSY_SNAPSHOT when another connection commits in
+// between; it must begin immediate and wait instead.
+func TestStore_RecordResets_ConcurrentWritersDoNotAbort(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	const handles = 4
+	stores := make([]*Store, handles)
+	for i := range stores {
+		d, err := db.Open(path, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { d.Close() })
+		if i == 0 {
+			if err := d.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stores[i] = NewStore(d.SqlDB())
+	}
+	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	for r := 0; r < 30; r++ {
+		start := make(chan struct{})
+		errs := make([]error, handles)
+		var wg sync.WaitGroup
+		for i, st := range stores {
+			wg.Add(1)
+			go func(i int, st *Store) {
+				defer wg.Done()
+				<-start
+				_, errs[i] = st.RecordResets(ctx, []Reset{{Provider: "p", AccountID: fmt.Sprintf("a%d", i), WindowKey: "five_hour",
+					WindowMinutes: 300, ResetAtMs: base + int64(r)*3600_000*6, Status: StatusUnknown}})
+			}(i, st)
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d handle %d: %v", r, i, err)
+			}
+		}
 	}
 }
