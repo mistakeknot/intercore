@@ -1,0 +1,723 @@
+package quota
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mistakeknot/intercore/internal/db"
+)
+
+func testStore(t *testing.T) *Store {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.db")
+	d, err := db.Open(path, 100*time.Millisecond)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	if err := d.Migrate(context.Background()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	return NewStore(d.SqlDB())
+}
+
+func f64Ptr(v float64) *float64 { return &v }
+func i64Ptr(v int64) *int64     { return &v }
+
+func almostEqual(a, b, tol float64) bool {
+	return math.Abs(a-b) <= tol
+}
+
+func TestParseSampleLine(t *testing.T) {
+	baseMs := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+	reset1Ms := time.Date(2026, 10, 1, 17, 0, 0, 0, time.UTC).UnixMilli()
+	reset2Ms := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC).UnixMilli()
+
+	tests := []struct {
+		name        string
+		line        string
+		wantErr     bool
+		wantID      string
+		wantProv    string
+		wantObsMs   int64
+		wantStatus  string
+		wantWinKeys []string
+	}{
+		{
+			name:        "windows_five_hour_and_family_weekly_skipping_nulls_and_unknown_fields",
+			line:        `{"id":"acct-1","provider":"anthropic","ts":1790856000000,"observed_at":1790856000000,"status":"ready","email":"ignore@example.com","label":"ignore-me","windows":[{"slot":"primary","windowMinutes":10080,"utilization":0.42,"resetAt":1791460800000,"observedAt":1790856000000},null,{"slot":"secondary","windowMinutes":300,"utilization":0.1,"resetAt":1790874000000}],"fiveHourUtilization":0.25,"fiveHourResetAt":1790874000000,"familyWeekly":{"fable":{"utilization":0.6,"resetAt":1791460800000,"observedAt":1790856000000},"haiku":null}}`,
+			wantID:      "acct-1",
+			wantProv:    "anthropic",
+			wantObsMs:   baseMs,
+			wantStatus:  "ready",
+			wantWinKeys: []string{"primary", "secondary", "five_hour", "family:fable"},
+		},
+		{
+			name:        "rfc3339_timestamps_and_ts_fallback",
+			line:        `{"id":"acct-2","provider":"openai","ts":"2026-10-01T12:00:00Z","status":"ready","windows":[{"slot":"primary","windowMinutes":300,"utilization":0.5,"resetAt":"2026-10-01T17:00:00Z"}]}`,
+			wantID:      "acct-2",
+			wantProv:    "openai",
+			wantObsMs:   baseMs,
+			wantStatus:  "ready",
+			wantWinKeys: []string{"primary"},
+		},
+		{
+			name:    "invalid_json",
+			line:    `{"id":`,
+			wantErr: true,
+		},
+		{
+			name:    "non_object_json",
+			line:    `[1,2,3]`,
+			wantErr: true,
+		},
+		{
+			name:    "missing_id",
+			line:    `{"provider":"anthropic","status":"ready"}`,
+			wantErr: true,
+		},
+		{
+			name:    "missing_provider",
+			line:    `{"id":"acct-1","status":"ready"}`,
+			wantErr: true,
+		},
+		{
+			name:    "bad_timestamp",
+			line:    `{"id":"acct-1","provider":"anthropic","observed_at":"not-a-time","status":"ready"}`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseSampleLine([]byte(tc.line))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ParseSampleLine() error = nil, want non-nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseSampleLine() unexpected error: %v", err)
+			}
+			if got.ID != tc.wantID {
+				t.Errorf("ID = %q, want %q", got.ID, tc.wantID)
+			}
+			if got.Provider != tc.wantProv {
+				t.Errorf("Provider = %q, want %q", got.Provider, tc.wantProv)
+			}
+			if got.ObservedAtMs != tc.wantObsMs {
+				t.Errorf("ObservedAtMs = %d, want %d", got.ObservedAtMs, tc.wantObsMs)
+			}
+			if got.Status != tc.wantStatus {
+				t.Errorf("Status = %q, want %q", got.Status, tc.wantStatus)
+			}
+			if len(got.Windows) != len(tc.wantWinKeys) {
+				t.Fatalf("len(Windows) = %d (%+v), want %d (%v)", len(got.Windows), got.Windows, len(tc.wantWinKeys), tc.wantWinKeys)
+			}
+			for i, wantKey := range tc.wantWinKeys {
+				if got.Windows[i].Key != wantKey {
+					t.Errorf("Windows[%d].Key = %q, want %q", i, got.Windows[i].Key, wantKey)
+				}
+			}
+			if tc.name == "rfc3339_timestamps_and_ts_fallback" {
+				if got.Windows[0].ResetAtMs != reset1Ms {
+					t.Errorf("Windows[0].ResetAtMs = %d, want %d", got.Windows[0].ResetAtMs, reset1Ms)
+				}
+				if got.Windows[0].ObservedAtMs != baseMs {
+					t.Errorf("Windows[0].ObservedAtMs = %d, want %d", got.Windows[0].ObservedAtMs, baseMs)
+				}
+			}
+			if tc.name == "windows_five_hour_and_family_weekly_skipping_nulls_and_unknown_fields" {
+				if got.Windows[0].ResetAtMs != reset2Ms {
+					t.Errorf("primary ResetAtMs = %d, want %d", got.Windows[0].ResetAtMs, reset2Ms)
+				}
+				if got.Windows[2].ObservedAtMs != baseMs {
+					t.Errorf("five_hour ObservedAtMs = %d, want %d", got.Windows[2].ObservedAtMs, baseMs)
+				}
+				if got.Windows[3].Utilization == nil || !almostEqual(*got.Windows[3].Utilization, 0.6, 1e-9) {
+					t.Errorf("family:fable Utilization = %v, want 0.6", got.Windows[3].Utilization)
+				}
+			}
+		})
+	}
+}
+
+func TestDetectResets(t *testing.T) {
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	reset1 := time.Date(2026, 10, 10, 10, 0, 0, 0, time.UTC).UnixMilli()
+	reset2 := time.Date(2026, 10, 10, 15, 0, 0, 0, time.UTC).UnixMilli()
+	reset3 := time.Date(2026, 10, 10, 20, 0, 0, 0, time.UTC).UnixMilli()
+	minMs := int64(time.Minute / time.Millisecond)
+	hourMs := int64(time.Hour / time.Millisecond)
+
+	type wantReset struct {
+		provider      string
+		accountID     string
+		windowKey     string
+		windowMinutes int
+		resetAtMs     int64
+		status        string
+		leftPct       *float64
+		lastLiveObsMs *int64
+		lastLiveAgeS  *int64
+	}
+
+	tests := []struct {
+		name        string
+		samples     []Sample
+		opts        DetectOpts
+		want        []wantReset
+		wantSkipped Skipped
+	}{
+		{
+			name: "normal_reset_10_minutes_before",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 90*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.10), ResetAtMs: reset1, ObservedAtMs: reset1 - 90*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.35), ResetAtMs: reset1, ObservedAtMs: reset1 - 10*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 + 5*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.02), ResetAtMs: reset2, ObservedAtMs: reset1 + 5*minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "anthropic", accountID: "acct-1", windowKey: "five_hour",
+					windowMinutes: 300, resetAtMs: reset1, status: StatusMeasured,
+					leftPct: f64Ptr(65.0), lastLiveObsMs: i64Ptr(reset1 - 10*minMs), lastLiveAgeS: i64Ptr(600),
+				},
+			},
+		},
+		{
+			name: "last_reading_2_hours_before_reset_is_unknown",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 2*hourMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", WindowMinutes: 10080, Utilization: f64Ptr(0.40), ResetAtMs: reset1, ObservedAtMs: reset1 - 2*hourMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 + 5*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", WindowMinutes: 10080, Utilization: f64Ptr(0.05), ResetAtMs: reset2, ObservedAtMs: reset1 + 5*minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "anthropic", accountID: "acct-1", windowKey: "primary",
+					windowMinutes: 10080, resetAtMs: reset1, status: StatusUnknown,
+					leftPct: nil, lastLiveObsMs: nil, lastLiveAgeS: nil,
+				},
+			},
+		},
+		{
+			name: "utilization_1_2_is_unknown_never_clamped",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "openai", ObservedAtMs: reset1 - 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", WindowMinutes: 300, Utilization: f64Ptr(1.2), ResetAtMs: reset1, ObservedAtMs: reset1 - 10*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "openai", ObservedAtMs: reset1 + 5*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", WindowMinutes: 300, Utilization: f64Ptr(0.0), ResetAtMs: reset2, ObservedAtMs: reset1 + 5*minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "openai", accountID: "acct-1", windowKey: "primary",
+					windowMinutes: 300, resetAtMs: reset1, status: StatusUnknown,
+					leftPct: nil, lastLiveObsMs: nil, lastLiveAgeS: nil,
+				},
+			},
+		},
+		{
+			name: "non_ready_sample_skipped",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.5), ResetAtMs: reset1, ObservedAtMs: reset1 - 10*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 + 5*minMs, Status: "cooldown",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.0), ResetAtMs: reset2, ObservedAtMs: reset1 + 5*minMs}},
+				},
+			},
+			want:        nil,
+			wantSkipped: Skipped{NonReadySamples: 1},
+		},
+		{
+			name: "disabled_account_skipped",
+			samples: []Sample{
+				{
+					ID: "acct-disabled", Provider: "anthropic", ObservedAtMs: reset1 - 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.5), ResetAtMs: reset1, ObservedAtMs: reset1 - 10*minMs}},
+				},
+				{
+					ID: "acct-disabled", Provider: "anthropic", ObservedAtMs: reset1 + 5*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.0), ResetAtMs: reset2, ObservedAtMs: reset1 + 5*minMs}},
+				},
+			},
+			opts:        DetectOpts{DisabledAccounts: map[string]bool{"acct-disabled": true}},
+			want:        nil,
+			wantSkipped: Skipped{DisabledAccounts: 2},
+		},
+		{
+			name: "family_fable_window",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 15*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "family:fable", Utilization: f64Ptr(0.25), ResetAtMs: reset1, ObservedAtMs: reset1 - 15*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 + 2*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "family:fable", Utilization: f64Ptr(0.01), ResetAtMs: reset2, ObservedAtMs: reset1 + 2*minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "anthropic", accountID: "acct-1", windowKey: "family:fable",
+					resetAtMs: reset1, status: StatusMeasured,
+					leftPct: f64Ptr(75.0), lastLiveObsMs: i64Ptr(reset1 - 15*minMs), lastLiveAgeS: i64Ptr(900),
+				},
+			},
+		},
+		{
+			name: "two_resets_in_one_sequence",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 20*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.60), ResetAtMs: reset1, ObservedAtMs: reset1 - 20*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 + 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.10), ResetAtMs: reset2, ObservedAtMs: reset1 + 10*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset2 - 5*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.80), ResetAtMs: reset2, ObservedAtMs: reset2 - 5*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset2 + 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "five_hour", WindowMinutes: 300, Utilization: f64Ptr(0.0), ResetAtMs: reset3, ObservedAtMs: reset2 + 10*minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "anthropic", accountID: "acct-1", windowKey: "five_hour",
+					windowMinutes: 300, resetAtMs: reset1, status: StatusMeasured,
+					leftPct: f64Ptr(40.0), lastLiveObsMs: i64Ptr(reset1 - 20*minMs), lastLiveAgeS: i64Ptr(1200),
+				},
+				{
+					provider: "anthropic", accountID: "acct-1", windowKey: "five_hour",
+					windowMinutes: 300, resetAtMs: reset2, status: StatusMeasured,
+					leftPct: f64Ptr(20.0), lastLiveObsMs: i64Ptr(reset2 - 5*minMs), lastLiveAgeS: i64Ptr(300),
+				},
+			},
+		},
+		{
+			name: "out_of_order_samples_sorted_by_observed_at",
+			samples: []Sample{
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 + 5*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.0), ResetAtMs: reset2, ObservedAtMs: reset1 + 5*minMs}},
+				},
+				{
+					ID: "acct-1", Provider: "anthropic", ObservedAtMs: reset1 - 10*minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.70), ResetAtMs: reset1, ObservedAtMs: reset1 - 10*minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "anthropic", accountID: "acct-1", windowKey: "primary",
+					resetAtMs: reset1, status: StatusMeasured,
+					leftPct: f64Ptr(30.0), lastLiveObsMs: i64Ptr(reset1 - 10*minMs), lastLiveAgeS: i64Ptr(600),
+				},
+			},
+		},
+		{
+			name: "boundary_exact_1h_measured_and_1h_plus_1ms_unknown",
+			samples: []Sample{
+				{
+					ID: "acct-exact", Provider: "anthropic", ObservedAtMs: reset1 - hourMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.50), ResetAtMs: reset1, ObservedAtMs: reset1 - hourMs}},
+				},
+				{
+					ID: "acct-exact", Provider: "anthropic", ObservedAtMs: reset1 + minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.0), ResetAtMs: reset2, ObservedAtMs: reset1 + minMs}},
+				},
+				{
+					ID: "acct-stale", Provider: "anthropic", ObservedAtMs: reset1 - hourMs - 1, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.50), ResetAtMs: reset1, ObservedAtMs: reset1 - hourMs - 1}},
+				},
+				{
+					ID: "acct-stale", Provider: "anthropic", ObservedAtMs: reset1 + minMs, Status: "ready",
+					Windows: []WindowReading{{Key: "primary", Utilization: f64Ptr(0.0), ResetAtMs: reset2, ObservedAtMs: reset1 + minMs}},
+				},
+			},
+			want: []wantReset{
+				{
+					provider: "anthropic", accountID: "acct-exact", windowKey: "primary",
+					resetAtMs: reset1, status: StatusMeasured,
+					leftPct: f64Ptr(50.0), lastLiveObsMs: i64Ptr(reset1 - hourMs), lastLiveAgeS: i64Ptr(3600),
+				},
+				{
+					provider: "anthropic", accountID: "acct-stale", windowKey: "primary",
+					resetAtMs: reset1, status: StatusUnknown,
+					leftPct: nil, lastLiveObsMs: nil, lastLiveAgeS: nil,
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, skipped := DetectResets(tc.samples, now, tc.opts)
+			if skipped != tc.wantSkipped {
+				t.Errorf("skipped = %+v, want %+v", skipped, tc.wantSkipped)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("len(resets) = %d (%+v), want %d", len(got), got, len(tc.want))
+			}
+			for i, w := range tc.want {
+				r := got[i]
+				if r.Provider != w.provider || r.AccountID != w.accountID || r.WindowKey != w.windowKey {
+					t.Errorf("[%d] key = (%s, %s, %s), want (%s, %s, %s)",
+						i, r.Provider, r.AccountID, r.WindowKey, w.provider, w.accountID, w.windowKey)
+				}
+				if r.WindowMinutes != w.windowMinutes {
+					t.Errorf("[%d] WindowMinutes = %d, want %d", i, r.WindowMinutes, w.windowMinutes)
+				}
+				if r.ResetAtMs != w.resetAtMs {
+					t.Errorf("[%d] ResetAtMs = %d, want %d", i, r.ResetAtMs, w.resetAtMs)
+				}
+				if r.Status != w.status {
+					t.Errorf("[%d] Status = %q, want %q", i, r.Status, w.status)
+				}
+				if r.RecordedAt != now.Unix() {
+					t.Errorf("[%d] RecordedAt = %d, want %d", i, r.RecordedAt, now.Unix())
+				}
+				if w.leftPct == nil {
+					if r.LeftPct != nil {
+						t.Errorf("[%d] LeftPct = %v, want nil", i, *r.LeftPct)
+					}
+				} else if r.LeftPct == nil || !almostEqual(*r.LeftPct, *w.leftPct, 1e-9) {
+					t.Errorf("[%d] LeftPct = %v, want %v", i, r.LeftPct, *w.leftPct)
+				}
+				if w.lastLiveObsMs == nil {
+					if r.LastLiveObsMs != nil {
+						t.Errorf("[%d] LastLiveObsMs = %v, want nil", i, *r.LastLiveObsMs)
+					}
+				} else if r.LastLiveObsMs == nil || *r.LastLiveObsMs != *w.lastLiveObsMs {
+					t.Errorf("[%d] LastLiveObsMs = %v, want %d", i, r.LastLiveObsMs, *w.lastLiveObsMs)
+				}
+				if w.lastLiveAgeS == nil {
+					if r.LastLiveAgeS != nil {
+						t.Errorf("[%d] LastLiveAgeS = %v, want nil", i, *r.LastLiveAgeS)
+					}
+				} else if r.LastLiveAgeS == nil || *r.LastLiveAgeS != *w.lastLiveAgeS {
+					t.Errorf("[%d] LastLiveAgeS = %v, want %d", i, r.LastLiveAgeS, *w.lastLiveAgeS)
+				}
+			}
+		})
+	}
+}
+
+func TestDetectResetsFromReader_MalformedLineCountedNotFatal(t *testing.T) {
+	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
+	stream := strings.Join([]string{
+		`not-valid-json`,
+		``,
+		`{"id":"acct-1","provider":"anthropic","observed_at":1791625800000,"status":"ready","fiveHourUtilization":0.30,"fiveHourResetAt":1791626400000}`,
+		`{"provider":"anthropic","status":"ready"}`,
+		`{"id":"acct-1","provider":"anthropic","observed_at":1791626700000,"status":"ready","fiveHourUtilization":0.05,"fiveHourResetAt":1791644400000}`,
+		`[1, 2, 3]`,
+	}, "\n")
+
+	rows, skipped, err := DetectResetsFromReader(strings.NewReader(stream), now, DetectOpts{})
+	if err != nil {
+		t.Fatalf("DetectResetsFromReader returned fatal error on malformed lines: %v", err)
+	}
+	if skipped.MalformedLines != 3 {
+		t.Errorf("skipped.MalformedLines = %d, want 3", skipped.MalformedLines)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("len(rows) = %d, want 1", len(rows))
+	}
+	if rows[0].Status != StatusMeasured || rows[0].LeftPct == nil || !almostEqual(*rows[0].LeftPct, 70.0, 1e-9) {
+		t.Errorf("rows[0] = %+v, want measured with left_pct=70", rows[0])
+	}
+}
+
+func TestStore_RecordResets_IdempotentAndList(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+
+	obsMs := int64(1791625800000)
+	ageS := int64(600)
+	batch := []Reset{
+		{
+			Provider:      "anthropic",
+			AccountID:     "acct-1",
+			WindowKey:     "five_hour",
+			WindowMinutes: 300,
+			ResetAtMs:     1791626400000,
+			LeftPct:       f64Ptr(65.0),
+			LastLiveObsMs: &obsMs,
+			LastLiveAgeS:  &ageS,
+			Status:        StatusMeasured,
+			RecordedAt:    1791626500,
+		},
+		{
+			Provider:   "openai",
+			AccountID:  "acct-2",
+			WindowKey:  "primary",
+			ResetAtMs:  1791630000000,
+			Status:     StatusUnknown,
+			RecordedAt: 1791630100,
+		},
+	}
+
+	inserted, err := store.RecordResets(ctx, batch)
+	if err != nil {
+		t.Fatalf("RecordResets first call: %v", err)
+	}
+	if inserted != 2 {
+		t.Fatalf("first RecordResets inserted = %d, want 2", inserted)
+	}
+
+	// Re-running RecordResets with the same resets must insert 0 rows.
+	inserted, err = store.RecordResets(ctx, batch)
+	if err != nil {
+		t.Fatalf("RecordResets second call: %v", err)
+	}
+	if inserted != 0 {
+		t.Fatalf("re-run RecordResets inserted = %d, want 0", inserted)
+	}
+
+	// Partial overlap inserts only the new row.
+	more := []Reset{
+		batch[0],
+		{
+			Provider:   "anthropic",
+			AccountID:  "acct-1",
+			WindowKey:  "family:fable",
+			ResetAtMs:  1791700000000,
+			LeftPct:    f64Ptr(25.0),
+			Status:     StatusMeasured,
+			RecordedAt: 1791700100,
+		},
+	}
+	inserted, err = store.RecordResets(ctx, more)
+	if err != nil {
+		t.Fatalf("RecordResets overlap call: %v", err)
+	}
+	if inserted != 1 {
+		t.Fatalf("overlap RecordResets inserted = %d, want 1", inserted)
+	}
+
+	filterTests := []struct {
+		name      string
+		opts      ListOpts
+		wantCount int
+	}{
+		{name: "all", opts: ListOpts{}, wantCount: 3},
+		{name: "by_provider", opts: ListOpts{Provider: "anthropic"}, wantCount: 2},
+		{name: "by_account", opts: ListOpts{AccountID: "acct-2"}, wantCount: 1},
+		{name: "by_since_ms", opts: ListOpts{SinceMs: 1791630000000}, wantCount: 2},
+		{name: "by_limit", opts: ListOpts{Limit: 2}, wantCount: 2},
+		{name: "combined", opts: ListOpts{Provider: "anthropic", AccountID: "acct-1", SinceMs: 1791650000000}, wantCount: 1},
+	}
+	for _, tc := range filterTests {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := store.List(ctx, tc.opts)
+			if err != nil {
+				t.Fatalf("List(%+v): %v", tc.opts, err)
+			}
+			if len(rows) != tc.wantCount {
+				t.Fatalf("len(List(%+v)) = %d, want %d", tc.opts, len(rows), tc.wantCount)
+			}
+		})
+	}
+
+	// Verify round-trip values for both measured and unknown rows.
+	openaiRows, err := store.List(ctx, ListOpts{Provider: "openai"})
+	if err != nil {
+		t.Fatalf("List openai: %v", err)
+	}
+	if len(openaiRows) != 1 {
+		t.Fatalf("len(openaiRows) = %d, want 1", len(openaiRows))
+	}
+	u := openaiRows[0]
+	if u.Status != StatusUnknown || u.LeftPct != nil || u.LastLiveObsMs != nil || u.LastLiveAgeS != nil || u.WindowMinutes != 0 {
+		t.Errorf("unknown row round-trip = %+v, want nil nullable fields", u)
+	}
+
+	anthRows, err := store.List(ctx, ListOpts{Provider: "anthropic"})
+	if err != nil {
+		t.Fatalf("List anthropic: %v", err)
+	}
+	var foundFiveHour bool
+	for _, r := range anthRows {
+		if r.WindowKey == "five_hour" {
+			foundFiveHour = true
+			if r.WindowMinutes != 300 || r.LeftPct == nil || !almostEqual(*r.LeftPct, 65.0, 1e-9) {
+				t.Errorf("five_hour row = %+v, want window_minutes=300 left_pct=65", r)
+			}
+			if r.LastLiveObsMs == nil || *r.LastLiveObsMs != obsMs || r.LastLiveAgeS == nil || *r.LastLiveAgeS != ageS {
+				t.Errorf("five_hour live obs = (%v, %v), want (%d, %d)", r.LastLiveObsMs, r.LastLiveAgeS, obsMs, ageS)
+			}
+		}
+	}
+	if !foundFiveHour {
+		t.Errorf("five_hour row not found in anthropic list")
+	}
+}
+
+func TestSummarize(t *testing.T) {
+	tests := []struct {
+		name string
+		rows []Reset
+		want []Summary
+	}{
+		{
+			name: "mean_ignores_unknown_rows",
+			rows: []Reset{
+				{Provider: "anthropic", WindowKey: "five_hour", Status: StatusMeasured, LeftPct: f64Ptr(40.0)},
+				{Provider: "anthropic", WindowKey: "five_hour", Status: StatusUnknown, LeftPct: nil},
+				{Provider: "anthropic", WindowKey: "five_hour", Status: StatusMeasured, LeftPct: f64Ptr(60.0)},
+			},
+			want: []Summary{
+				{Provider: "anthropic", WindowKey: "five_hour", Count: 3, Measured: 2, Unknown: 1, MeanLeftPct: f64Ptr(50.0)},
+			},
+		},
+		{
+			name: "all_unknown_returns_nil_mean",
+			rows: []Reset{
+				{Provider: "openai", WindowKey: "primary", Status: StatusUnknown, LeftPct: nil},
+				{Provider: "openai", WindowKey: "primary", Status: StatusUnknown, LeftPct: nil},
+			},
+			want: []Summary{
+				{Provider: "openai", WindowKey: "primary", Count: 2, Measured: 0, Unknown: 2, MeanLeftPct: nil},
+			},
+		},
+		{
+			name: "multiple_groups_sorted",
+			rows: []Reset{
+				{Provider: "openai", WindowKey: "primary", Status: StatusMeasured, LeftPct: f64Ptr(80.0)},
+				{Provider: "anthropic", WindowKey: "five_hour", Status: StatusMeasured, LeftPct: f64Ptr(20.0)},
+				{Provider: "anthropic", WindowKey: "family:fable", Status: StatusMeasured, LeftPct: f64Ptr(30.0)},
+			},
+			want: []Summary{
+				{Provider: "anthropic", WindowKey: "family:fable", Count: 1, Measured: 1, Unknown: 0, MeanLeftPct: f64Ptr(30.0)},
+				{Provider: "anthropic", WindowKey: "five_hour", Count: 1, Measured: 1, Unknown: 0, MeanLeftPct: f64Ptr(20.0)},
+				{Provider: "openai", WindowKey: "primary", Count: 1, Measured: 1, Unknown: 0, MeanLeftPct: f64Ptr(80.0)},
+			},
+		},
+		{
+			name: "empty_rows",
+			rows: nil,
+			want: []Summary{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Summarize(tc.rows)
+			if len(got) != len(tc.want) {
+				t.Fatalf("len(Summarize) = %d (%+v), want %d", len(got), got, len(tc.want))
+			}
+			for i, w := range tc.want {
+				g := got[i]
+				if g.Provider != w.Provider || g.WindowKey != w.WindowKey ||
+					g.Count != w.Count || g.Measured != w.Measured || g.Unknown != w.Unknown {
+					t.Errorf("[%d] got %+v, want %+v", i, g, w)
+				}
+				if w.MeanLeftPct == nil {
+					if g.MeanLeftPct != nil {
+						t.Errorf("[%d] MeanLeftPct = %v, want nil", i, *g.MeanLeftPct)
+					}
+				} else if g.MeanLeftPct == nil || !almostEqual(*g.MeanLeftPct, *w.MeanLeftPct, 1e-9) {
+					t.Errorf("[%d] MeanLeftPct = %v, want %v", i, g.MeanLeftPct, *w.MeanLeftPct)
+				}
+			}
+		})
+	}
+}
+
+func TestStructJSON_NoEmailOrLabel(t *testing.T) {
+	line1 := `{"id":"acct-opaque-1","provider":"anthropic","email":"secret@example.com","label":"personal-acct","observed_at":1791625800000,"status":"ready","fiveHourUtilization":0.4,"fiveHourResetAt":1791626400000}`
+	line2 := `{"id":"acct-opaque-1","provider":"anthropic","email":"secret@example.com","label":"personal-acct","observed_at":1791626700000,"status":"ready","fiveHourUtilization":0.05,"fiveHourResetAt":1791644400000}`
+
+	s1, err := ParseSampleLine([]byte(line1))
+	if err != nil {
+		t.Fatalf("ParseSampleLine 1: %v", err)
+	}
+	s2, err := ParseSampleLine([]byte(line2))
+	if err != nil {
+		t.Fatalf("ParseSampleLine 2: %v", err)
+	}
+	resets, skipped := DetectResets([]Sample{s1, s2}, time.Unix(1791626800, 0), DetectOpts{})
+	if len(resets) != 1 {
+		t.Fatalf("len(resets) = %d, want 1", len(resets))
+	}
+	summaries := Summarize(resets)
+
+	var checkNoForbiddenKeys func(path string, v any)
+	checkNoForbiddenKeys = func(path string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				lk := strings.ToLower(k)
+				if strings.Contains(lk, "email") || strings.Contains(lk, "label") {
+					t.Errorf("forbidden JSON key %q at %s", k, path)
+				}
+				checkNoForbiddenKeys(path+"."+k, val)
+			}
+		case []any:
+			for idx, elem := range x {
+				checkNoForbiddenKeys(path+"[]", elem)
+				_ = idx
+			}
+		}
+	}
+
+	values := []struct {
+		name string
+		val  any
+	}{
+		{"Sample", s1},
+		{"WindowReading", s1.Windows[0]},
+		{"Reset", resets[0]},
+		{"Summary", summaries[0]},
+		{"Skipped", skipped},
+	}
+
+	for _, item := range values {
+		t.Run(item.name, func(t *testing.T) {
+			raw, err := json.Marshal(item.val)
+			if err != nil {
+				t.Fatalf("json.Marshal(%s): %v", item.name, err)
+			}
+			text := string(raw)
+			if strings.Contains(text, "secret@example.com") || strings.Contains(text, "personal-acct") {
+				t.Errorf("%s JSON leaked email or label value: %s", item.name, text)
+			}
+			var decoded any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("json.Unmarshal(%s): %v", item.name, err)
+			}
+			checkNoForbiddenKeys(item.name, decoded)
+		})
+	}
+}
