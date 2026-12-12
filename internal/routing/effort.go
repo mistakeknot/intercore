@@ -10,6 +10,12 @@ import (
 // the capability order of their backend and canonical model identity.
 var effortLevels = []string{"low", "medium", "high", "xhigh"}
 
+// effortRanks is effortLevels plus the one profile-only level above xhigh.
+// It ranks a profile's effort against a floor; effortLevels alone still
+// defines what a floor or an override may name, so "persistent" can be
+// configured as a seat's effort but never requested or required.
+var effortRanks = append(slices.Clone(effortLevels), "persistent")
+
 // EffortFloorApplication records a transformation, including excluded profiles;
 // it does not imply that the candidate was selected or executed.
 type EffortFloorApplication struct {
@@ -42,7 +48,11 @@ var backendEffortOrders = map[string][]string{
 	// Same ladder as 6.2: the codex-cli 0.177.1 catalog lists max and ultra
 	// for 6, 6.1 and 6.2 as well, none of them dispatch-verified, and no seat
 	// asks for them, so they stay out for every version alike.
-	"codex/gpt-6.3-*":        {"low", "medium", "high", "xhigh"},
+	"codex/gpt-6.3-*": {"low", "medium", "high", "xhigh"},
+	// Exact identity only: codex accepts gpt-6.3-astra at persistent
+	// (dispatch-verified); gpt-6.3-sol and every other model stay on their
+	// ladder, where persistent is an unsupported effort.
+	"codex/gpt-6.3-astra":    {"low", "medium", "high", "xhigh", "persistent"},
 	"claude/claude-opus-*":   {"medium", "high"},
 	"claude/claude-sonnet-*": {"medium", "high"},
 	"kimi/kimi-code/k3":      {"high"},
@@ -62,6 +72,8 @@ func effortOrder(profile DispatchProfile) ([]string, bool) {
 		// Same reason as gpt-6.1 above: "gpt-6.2-" matches neither earlier
 		// prefix, so a floored plan-review on a GPT-6.2 seat found no eligible model.
 		key = "codex/gpt-6.2-*"
+	case profile.Backend == "codex" && profile.ModelIdentity == "gpt-6.3-astra":
+		key = "codex/gpt-6.3-astra"
 	case profile.Backend == "codex" && strings.HasPrefix(profile.ModelIdentity, "gpt-6.3-"):
 		// mk-5qvgh: without this case every floored dispatch on a GPT-6.3 seat
 		// was excluded as unsupported_adapter and silently fell back to 6.2.
@@ -92,11 +104,11 @@ func applyEffortFloor(profile DispatchProfile, reasons []string, floors map[stri
 		if !known || current < 0 {
 			return profile, nil, fmt.Errorf("unsupported_adapter: %s/%s effort %q", profile.Backend, profile.ModelIdentity, profile.ReasoningEffort)
 		}
-		threshold := slices.Index(effortLevels, floor)
+		threshold := slices.Index(effortRanks, floor)
 		minimum := -1
 		if threshold >= 0 {
 			for i, effort := range order {
-				if slices.Index(effortLevels, effort) >= threshold {
+				if slices.Index(effortRanks, effort) >= threshold {
 					minimum = i
 					break
 				}
