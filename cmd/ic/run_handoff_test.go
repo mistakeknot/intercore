@@ -275,6 +275,21 @@ func TestRunHandoffRejectsImplicitStoreAndWrongRoot(t *testing.T) {
 	f.observe(1)
 }
 
+func TestRunHandoffBindsLatestRuntimeReceipt(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.sql(`INSERT INTO run_artifacts(id,run_id,phase,path,type,content_hash,created_at) VALUES
+		('a',?1,'review','private-fixture','runtime-evidence/v1','first',1),
+		('b',?1,'review','private-fixture','runtime-evidence/v1','second',1)`, f.id)
+	var got struct{ Digest string }
+	if err := json.Unmarshal(f.observe(0), &got); err != nil {
+		t.Fatal(err)
+	}
+	// LatestActiveArtifactByType breaks created_at ties with rowid. The
+	// values of all declared columns stay identical during the swap.
+	f.sql("UPDATE run_artifacts SET rowid=3 WHERE id='a'")
+	f.observe(1, "--expect="+got.Digest)
+}
+
 func TestRunHandoffBindsGateInputs(t *testing.T) {
 	f := newHandoffFixture(t)
 	f.sql("INSERT INTO runs(id,project_dir,goal) VALUES ('portfolio','','p')")

@@ -160,7 +160,8 @@ func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, bin
 	for _, group := range []struct{ name, query string }{
 		{"phase_events", "SELECT * FROM phase_events WHERE run_id = ? ORDER BY id"},
 		{"run_agents", "SELECT * FROM run_agents WHERE run_id = ? ORDER BY id"},
-		{"run_artifacts", "SELECT * FROM run_artifacts WHERE run_id = ? ORDER BY id"},
+		// Match LatestActiveArtifactByType, including its same-second tiebreaker.
+		{"run_artifacts", "SELECT * FROM run_artifacts WHERE run_id = ? ORDER BY created_at DESC, rowid DESC"},
 		{"review_events", "SELECT * FROM review_events WHERE run_id = ? ORDER BY id"},
 		{"routing_decisions", "SELECT * FROM routing_decisions WHERE run_id = ? ORDER BY id"},
 		{"dispatch_events", "SELECT * FROM dispatch_events WHERE run_id = ? ORDER BY id"},
@@ -173,7 +174,7 @@ func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, bin
 		{"upstream_runs", `SELECT u.* FROM runs u JOIN project_deps d
 			ON u.parent_run_id = d.portfolio_run_id AND u.project_dir = d.upstream_project
 			JOIN runs r ON d.portfolio_run_id = r.parent_run_id AND d.downstream_project = r.project_dir
-			WHERE r.id = ? ORDER BY u.id`},
+			WHERE r.id = ? ORDER BY u.created_at, u.rowid`},
 	} {
 		g := Group{Rows: []string{}}
 		err = visit(ctx, tx, group.query, id, func(row map[string]any, hash string) error {

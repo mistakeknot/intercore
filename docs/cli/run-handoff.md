@@ -38,7 +38,7 @@ A `matched` result means the receiver recomputed the same snapshot. Generating a
 
 `binding` records HEAD and fingerprints of the canonical Git common directory and worktree paths. The snapshot includes the database path fingerprint, policy hash, run ID, whole run row hash and current phase index. Git and policy observations bracket the read. The SQLite connection is read-only and uses one transaction. SQLite can still create shared memory or write-ahead log sidecar files.
 
-`evidence` contains row counts and ordered row hashes. Each group uses the table's primary key for ordering.
+`evidence` contains row counts and ordered row hashes. Artifacts use newest-first order, breaking ties by descending SQLite row ID just like the runtime receipt lookup. Upstream runs use creation order with row ID as a tiebreaker. Other groups use their table's primary key.
 
 | Inputs | Coverage |
 | --- | --- |
@@ -51,4 +51,6 @@ A `matched` result means the receiver recomputed the same snapshot. Generating a
 
 `transitions` names the check and tier for each indexed phase pair. Phase names are hashed. Stored rules take precedence, including an explicit legacy empty map. `default-unless-spec` describes built-in checks if no caller spec supersedes them. Injected checks include budget, upstream and required terminal runtime evidence. An inherited tier still needs the live priority. The snapshot cannot establish the caller's spec, priority, calibration or bypass settings.
 
-`external_coverage` stays `unknown`. File contents, runtime proofs, fresh tests, service state, reviewer independence and external approvals require separate verification. No input file is executed as a policy or receipt.
+The handoff rejects stored JSON `null`, unknown check names and incomplete nonempty rule maps with exit 2, even if a legacy store loader can decode them. A SQL NULL indicates no stored rules.
+
+`external_coverage` stays `unknown`. The snapshot covers the run metadata and artifact records used to select the latest active `runtime-evidence/v1` receipt. The runtime gate must still verify that file and its environment. File contents, fresh tests, service state, reviewer independence and external approvals require separate verification. No input file is executed as a policy or receipt.
