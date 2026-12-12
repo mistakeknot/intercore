@@ -85,11 +85,16 @@ func realHandoffPath(path string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
-// Match the workflow doctor's byte-level path identities. A different clone
-// or linked checkout cannot implicitly adopt a project run.
-func checkoutBinding(ctx context.Context, root, store string) (handoff.Binding, error) {
-	var b handoff.Binding
-	paths := []string{"--show-toplevel", "--git-common-dir", "--git-dir"}
+type handoffCheckout struct {
+	handoff.Binding
+	identity string
+}
+
+// The doctor reports paths and HEAD. Also observe the directories behind
+// those paths so a replacement checkout can invalidate a prior pin.
+func checkoutBinding(ctx context.Context, root, store, id string) (handoffCheckout, error) {
+	var b handoffCheckout
+	paths := [3]string{"--show-toplevel", "--git-common-dir", "--git-dir"}
 	for i, flag := range paths {
 		raw, err := handoffGit(ctx, "rev-parse", flag)
 		if err != nil {
@@ -120,7 +125,8 @@ func checkoutBinding(ctx context.Context, root, store string) (handoff.Binding, 
 	b.Head = head
 	b.Repository = handoff.SHA([]byte(paths[1]))
 	b.Worktree = handoff.SHA([]byte(paths[0] + "\x00" + paths[2]))
-	return b, nil
+	b.identity, err = checkoutIdentity(id, paths)
+	return b, err
 }
 
 func handoffPolicy(path string) (string, error) {
@@ -163,7 +169,7 @@ func captureHandoff(ctx context.Context, opts handoffOptions) (handoff.Snapshot,
 	if err != nil {
 		return zero, err
 	}
-	before, err := checkoutBinding(ctx, root, relative)
+	before, err := checkoutBinding(ctx, root, relative, opts.id)
 	if err != nil {
 		return zero, err
 	}
@@ -172,11 +178,11 @@ func captureHandoff(ctx context.Context, opts handoffOptions) (handoff.Snapshot,
 		return zero, err
 	}
 	defer d.Close()
-	snapshot, err := handoff.Capture(ctx, d, opts.id, root, store, policy, before, opts.gates)
+	snapshot, err := handoff.Capture(ctx, d, opts.id, root, store, policy, before.Binding, before.identity, opts.gates)
 	if err != nil {
 		return zero, err
 	}
-	after, err := checkoutBinding(ctx, root, relative)
+	after, err := checkoutBinding(ctx, root, relative, opts.id)
 	if err != nil {
 		return zero, err
 	}

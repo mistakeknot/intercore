@@ -1,6 +1,6 @@
 # Compare a run across clients
 
-Use `ic run handoff` when a second terminal or agent takes over inspection of an active project run. Both clients must see the **same checkout, project database and policy bytes**. A copy, a linked worktree or a new clone has a different binding. Keep the project stationary during each observation. Use a trusted repository, local Git configuration, executable search path and database.
+Use `ic run handoff` when a second terminal or agent takes over inspection of an active project run. Both clients must see the **same checkout, project database and policy bytes**. Keep the project stationary during each observation. Use a trusted repository, local Git configuration, executable search path and database.
 
 From the clean project root, pass the run ID and the policy file you intend to use. Include every external gate that remains open. For example, a first client can record a pending review and sign-off.
 
@@ -24,7 +24,7 @@ A `matched` result means the receiver recomputed the same snapshot. Generating a
 - The global `--db` must precede `run`. Supply an existing Git-ignored regular `.db` file in the checkout with the current schema. Use a regular, nonempty policy file of at most 4 MiB. Neither file may be a symlink. A policy hash identifies bytes only. A matching hash says nothing about eligibility or policy validity.
 - Use an eight-character lowercase alphanumeric run ID. The stored project must be an absolute path resolving to the checkout root. Tracked changes and visible untracked files invalidate the binding. Ignored files are outside the Git comparison.
 - Each optional `--open-gate` is a unique, nonsecret label of 1 to 64 lowercase ASCII letters, digits or hyphens. Up to 64 are sorted before comparison. Omitting one on the receiver changes the digest. A gate missing from the original list cannot be inferred.
-- The command emits JSON. The digest is the lowercase SHA-256 of the compact Go JSON encoding of the typed `ic.run-handoff/v1` snapshot. Treat it as opaque and compare with `--expect`. SHA-256 provides change detection. It supplies neither authentication nor confidentiality. A reader can guess short values and confirm their hashes. Protect the output as project data.
+- The digest is the lowercase SHA-256 of the compact Go JSON encoding of the typed `ic.run-handoff/v2` snapshot. Treat it as opaque and compare with `--expect`. A v1 pin requires a fresh observation at the authoritative checkout. SHA-256 provides change detection. It supplies neither authentication nor confidentiality. A reader can guess short values and confirm their hashes. Protect the output as project data.
 
 | Exit | Status | Meaning |
 | --- | --- | --- |
@@ -37,6 +37,10 @@ A `matched` result means the receiver recomputed the same snapshot. Generating a
 ## What is covered
 
 `binding` records HEAD and fingerprints of the canonical Git common directory and worktree paths. The snapshot includes the database path fingerprint, policy hash, run ID, whole run row hash and current phase index. Git and policy observations bracket the read. The SQLite connection is read-only and uses one transaction. SQLite can still create shared memory or write-ahead log sidecar files.
+
+`checkout_sha256` binds the run ID to the device and inode of the worktree root, Git common directory and Git directory, in that order. A new clone at the old path invalidates the pin when those values differ. A linked worktree changes the path binding. A missing directory, unsupported system or zero inode makes the observation unavailable.
+
+Use this comparison within one stable Unix filesystem view. Remounting can change device numbers. Inode reuse and identical numbers on different machines can hide a replacement. Verify where the checkout lives independently. The digest cannot attest to a machine or prove that a database has never been restored.
 
 `evidence` contains row counts and ordered row hashes. Artifacts use newest-first order, breaking ties by descending SQLite row ID just like the runtime receipt lookup. Upstream runs use creation order with row ID as a tiebreaker. Other groups use their table's primary key.
 

@@ -28,20 +28,21 @@ type Binding struct {
 }
 
 type Snapshot struct {
-	Schema      string           `json:"schema"`
-	RunID       string           `json:"run_id"`
-	Binding     Binding          `json:"binding"`
-	Policy      string           `json:"policy_sha256"`
-	Store       string           `json:"db_path_sha256"`
-	RunHash     string           `json:"run_sha256"`
-	Current     int              `json:"current_phase_index"`
-	Transitions []Transition     `json:"transitions"`
-	OpenGates   []string         `json:"open_gates"`
-	Evidence    map[string]Group `json:"evidence"`
-	Routes      []Route          `json:"routes"`
-	External    string           `json:"external_coverage"`
-	Priority    string           `json:"priority"`
-	Spec        string           `json:"spec"`
+	Schema         string           `json:"schema"`
+	RunID          string           `json:"run_id"`
+	Binding        Binding          `json:"binding"`
+	CheckoutSHA256 string           `json:"checkout_sha256"`
+	Policy         string           `json:"policy_sha256"`
+	Store          string           `json:"db_path_sha256"`
+	RunHash        string           `json:"run_sha256"`
+	Current        int              `json:"current_phase_index"`
+	Transitions    []Transition     `json:"transitions"`
+	OpenGates      []string         `json:"open_gates"`
+	Evidence       map[string]Group `json:"evidence"`
+	Routes         []Route          `json:"routes"`
+	External       string           `json:"external_coverage"`
+	Priority       string           `json:"priority"`
+	Spec           string           `json:"spec"`
 }
 
 type Group struct {
@@ -132,7 +133,10 @@ func visit(ctx context.Context, tx *sql.Tx, query, id string, fn func(map[string
 
 // Capture samples the current schema and authoritative rows together. The
 // caller has already canonicalized the paths and the operator's gate list.
-func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, binding Binding, gates []string) (Snapshot, error) {
+func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, binding Binding, checkout string, gates []string) (Snapshot, error) {
+	if !digestPattern.MatchString(checkout) {
+		return Snapshot{}, invalid
+	}
 	tx, err := d.SqlDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Snapshot{}, err
@@ -142,7 +146,8 @@ func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, bin
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != db.CurrentSchemaVersion {
 		return Snapshot{}, invalid
 	}
-	s := Snapshot{Schema: "ic.run-handoff/v1", RunID: id, Binding: binding, Policy: policy, Store: fingerprint(dbPath), OpenGates: gates,
+	s := Snapshot{Schema: "ic.run-handoff/v2", RunID: id, Binding: binding, CheckoutSHA256: checkout,
+		Policy: policy, Store: fingerprint(dbPath), OpenGates: gates,
 		Evidence: map[string]Group{}, Routes: []Route{}, External: "unknown", Priority: "unknown", Spec: "unknown"}
 	err = visit(ctx, tx, "SELECT * FROM runs WHERE id = ?", id, func(row map[string]any, hash string) error {
 		s.RunHash = hash

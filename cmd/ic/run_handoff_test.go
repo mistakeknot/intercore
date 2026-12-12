@@ -91,6 +91,8 @@ func TestRunHandoff(t *testing.T) {
 	var got struct {
 		Status, Digest string
 		Snapshot       struct {
+			Schema      string
+			Identity    string `json:"checkout_sha256"`
 			RunID       string `json:"run_id"`
 			Binding     struct{ Repository, Worktree, Head string }
 			Gates       []string `json:"open_gates"`
@@ -104,6 +106,9 @@ func TestRunHandoff(t *testing.T) {
 	}
 	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 	b := got.Snapshot.Binding
+	if got.Snapshot.Schema != "ic.run-handoff/v2" || !handoffDigest.MatchString(got.Snapshot.Identity) {
+		t.Fatal("missing checkout identity")
+	}
 	if got.Status != "observed" || len(got.Digest) != 64 || got.Snapshot.RunID != f.id || b.Repository != sum(f.root+"/.git") || b.Worktree != sum(f.root+"\x00"+f.root+"/.git") || b.Head != strings.TrimSpace(string(f.run(0, "git", "rev-parse", "HEAD"))) {
 		t.Fatalf("unexpected snapshot %s", original)
 	}
@@ -142,6 +147,29 @@ func TestRunHandoff(t *testing.T) {
 	}
 	f.run(1, f.ic, "--db=records.db", "--json", "run", "handoff", "deadbeef", "--policy=policy")
 }
+func TestRunHandoffDetectsReplacedGitDirectory(t *testing.T) {
+	f := newHandoffFixture(t)
+	var original struct{ Digest string }
+	if err := json.Unmarshal(f.observe(0), &original); err != nil {
+		t.Fatal(err)
+	}
+	pin := "--expect=" + original.Digest
+	f.observe(0, pin)
+	// Keep the checkout, project database, policy, paths and HEAD the same.
+	// Replace just the Git directory with a copy from a fresh clone.
+	clone := filepath.Join(t.TempDir(), "copy")
+	f.run(0, "git", "clone", "--quiet", "--no-local", ".", clone)
+	gitDir := filepath.Join(f.root, ".git")
+	if err := os.Rename(gitDir, filepath.Join(t.TempDir(), "prior")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(clone, ".git"), gitDir); err != nil {
+		t.Fatal(err)
+	}
+	f.observe(1, pin)
+	f.observe(0)
+}
+
 func TestRunHandoffDetectsDrift(t *testing.T) {
 	f := newHandoffFixture(t)
 	var got struct{ Digest string }
