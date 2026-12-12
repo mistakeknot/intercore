@@ -239,7 +239,7 @@ Commands:
   run create --project=<dir> --goal=<text> [--metadata=JSON] [opts]  Create a run
   run create --projects=<p1>,<p2> --goal=<text>    Create portfolio run
   run status <id>               Show run details
-  run handoff <id> --db=<path> --policy=<file> [--expect=<sha256>] [--open-gate=<slug> ...]
+  ic --db=<path> run handoff <id> --policy=<file> [--expect=<sha256>] [--open-gate=<slug> ...]
                                 Compare run evidence without granting authority (JSON)
   run advance <id> [--priority=N]  Advance to next phase
   run phase <id>                Print current phase

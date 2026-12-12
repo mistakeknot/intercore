@@ -196,8 +196,111 @@ func TestRunHandoffDetectsDrift(t *testing.T) {
 	f.sql("UPDATE runs SET project_dir=?,status='completed' WHERE id=?", f.root, f.id)
 	f.observe(1)
 	f.sql("UPDATE runs SET status='active',gate_rules='{}' WHERE id=?", f.id)
+	if observation := f.observe(0); bytes.Contains(observation, []byte("artifact_exists")) || !bytes.Contains(observation, []byte("runtime_evidence")) {
+		t.Fatal("empty stored map should override defaults and preserve mandatory checks")
+	}
+	f.sql("UPDATE runs SET gate_rules=? WHERE id=?", `{"secret-stage→review":[]}`, f.id)
+	f.observe(2)
+	f.sql("UPDATE runs SET gate_rules=? WHERE id=?", `{"secret-stage→review":[{"Check":"private-fixture"}],"review→done":[]}`, f.id)
 	f.observe(2)
 	f.sql("UPDATE runs SET gate_rules=NULL WHERE id=?", f.id)
+	if !bytes.Contains(f.observe(0), []byte(`"source":"default-unless-spec"`)) {
+		t.Fatal("default checks must be marked conditional")
+	}
 	f.sql("PRAGMA user_version=39")
 	f.observe(2)
+}
+
+func TestRunHandoffBindsAllEvidenceTables(t *testing.T) {
+	f := newHandoffFixture(t)
+	var snap struct {
+		Digest   string
+		Snapshot struct {
+			Evidence map[string]struct{ Count int }
+		}
+	}
+	read := func() {
+		t.Helper()
+		if err := json.Unmarshal(f.observe(0), &snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	for _, row := range []struct{ table, insert string }{
+		{"phase_events", "INSERT INTO phase_events(run_id,from_phase,to_phase) VALUES (?,'secret-stage','review')"},
+		{"run_agents", "INSERT INTO run_agents(run_id,id,name) VALUES (?,'agent-one','private-fixture')"},
+		{"run_artifacts", "INSERT INTO run_artifacts(run_id,id,phase,path) VALUES (?,'one','secret-stage','private-fixture')"},
+		{"review_events", "INSERT INTO review_events(run_id,finding_id,agents_json,resolution,chosen_severity,impact) VALUES (?,'f','[]','private-fixture','low','x')"},
+		{"routing_decisions", "INSERT INTO routing_decisions(run_id,agent,project_dir,selected_model,rule_matched) VALUES (?,'agent','private-fixture','model','rule')"},
+		{"dispatch_events", "INSERT INTO dispatch_events(run_id,dispatch_id,from_status,to_status) VALUES (?,'private-fixture','running','completed')"},
+		{"dispatch_terminals", "INSERT INTO dispatch_terminals(run_id,dispatch_id,attempt,status,from_status,terminal_source,evidence_status,event_id,created_at) VALUES (?,'private-fixture',1,'completed','running','collect','unrecorded',1,1)"},
+	} {
+		pin := snap.Digest
+		f.sql(row.insert, f.id)
+		read()
+		if pin == snap.Digest || snap.Snapshot.Evidence[row.table].Count != 1 {
+			t.Fatalf("did not capture %s", row.table)
+		}
+	}
+	ro, err := db.OpenReadOnly(filepath.Join(f.root, "records.db"), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if _, err = ro.SqlDB().Exec("UPDATE runs SET phase='review' WHERE id=?", f.id); err == nil {
+		t.Fatal("read-only connection accepted writes")
+	}
+	f.observe(0, "--expect="+snap.Digest)
+}
+
+func TestRunHandoffRejectsImplicitStoreAndWrongRoot(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.write(".gitignore", "policy\n")
+	f.commit()
+	f.observe(1)
+	f.write(".gitignore", "records.db*\npolicy\n")
+	f.commit()
+	f.observe(0)
+	sub := filepath.Join(f.root, "child")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.run(0, "git", "mv", ".gitignore", "child/.gitignore")
+	f.commit()
+	if err := os.Rename(filepath.Join(f.root, "records.db"), filepath.Join(sub, "records.db")); err != nil {
+		t.Fatal(err)
+	}
+	f.root = sub
+	f.write("policy", "rules")
+	f.observe(1)
+}
+
+func TestRunHandoffBindsGateInputs(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.sql("INSERT INTO runs(id,project_dir,goal) VALUES ('portfolio','','p')")
+	f.sql("INSERT INTO runs(id,project_dir,goal,parent_run_id) VALUES ('sibling','other','s','portfolio')")
+	f.sql("UPDATE runs SET scope_id='review-scope',parent_run_id='portfolio' WHERE id=?", f.id)
+	f.sql("INSERT INTO dispatches(id,scope_id,project_dir) VALUES ('first',?,'p'), ('second','review-scope','p'), ('other','unrelated','p')", f.id)
+	f.sql("INSERT INTO project_deps(portfolio_run_id,upstream_project,downstream_project) VALUES ('portfolio','other',?)", f.root)
+	observe := func() string {
+		t.Helper()
+		var got struct{ Digest string }
+		if err := json.Unmarshal(f.observe(0), &got); err != nil {
+			t.Fatal(err)
+		}
+		return "--expect=" + got.Digest
+	}
+	pin := observe()
+	f.sql("UPDATE dispatches SET input_tokens=1 WHERE id='other'")
+	f.observe(0, pin)
+	for _, change := range []string{
+		"UPDATE dispatches SET input_tokens=1 WHERE id='first'",
+		"UPDATE dispatches SET verdict_status='fail' WHERE id='second'",
+		"UPDATE runs SET phase='done' WHERE id='sibling'",
+		"DELETE FROM project_deps",
+	} {
+		pin = observe()
+		f.sql(change)
+		f.observe(1, pin)
+	}
 }

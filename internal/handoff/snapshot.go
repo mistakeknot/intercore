@@ -155,15 +155,30 @@ func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, bin
 		return Snapshot{}, ErrMismatch
 	}
 
-	for _, table := range []string{"phase_events", "run_agents", "run_artifacts", "review_events", "routing_decisions", "dispatch_events", "dispatch_terminals"} {
-		key := "id"
-		if table == "dispatch_terminals" {
-			key = "dispatch_id"
-		}
+	// The budget uses the run ID as its scope. Verdict checks instead use
+	// the stored scope ID. Child dependencies span projects in one portfolio.
+	for _, group := range []struct{ name, query string }{
+		{"phase_events", "SELECT * FROM phase_events WHERE run_id = ? ORDER BY id"},
+		{"run_agents", "SELECT * FROM run_agents WHERE run_id = ? ORDER BY id"},
+		{"run_artifacts", "SELECT * FROM run_artifacts WHERE run_id = ? ORDER BY id"},
+		{"review_events", "SELECT * FROM review_events WHERE run_id = ? ORDER BY id"},
+		{"routing_decisions", "SELECT * FROM routing_decisions WHERE run_id = ? ORDER BY id"},
+		{"dispatch_events", "SELECT * FROM dispatch_events WHERE run_id = ? ORDER BY id"},
+		{"dispatch_terminals", "SELECT * FROM dispatch_terminals WHERE run_id = ? ORDER BY dispatch_id"},
+		{"dispatches", `SELECT * FROM dispatches WHERE scope_id = ?1
+			OR scope_id = (SELECT NULLIF(scope_id, '') FROM runs WHERE id = ?1) ORDER BY id`},
+		{"project_deps", `SELECT d.* FROM project_deps d JOIN runs r
+			ON d.portfolio_run_id = r.parent_run_id AND d.downstream_project = r.project_dir
+			WHERE r.id = ? ORDER BY d.id`},
+		{"upstream_runs", `SELECT u.* FROM runs u JOIN project_deps d
+			ON u.parent_run_id = d.portfolio_run_id AND u.project_dir = d.upstream_project
+			JOIN runs r ON d.portfolio_run_id = r.parent_run_id AND d.downstream_project = r.project_dir
+			WHERE r.id = ? ORDER BY u.id`},
+	} {
 		g := Group{Rows: []string{}}
-		err = visit(ctx, tx, "SELECT * FROM "+table+" WHERE run_id = ? ORDER BY "+key, id, func(row map[string]any, hash string) error {
+		err = visit(ctx, tx, group.query, id, func(row map[string]any, hash string) error {
 			g.Rows = append(g.Rows, hash)
-			if table == "routing_decisions" {
+			if group.name == "routing_decisions" {
 				decisionID, ok := row["id"].(int64)
 				if !ok {
 					return invalid
@@ -187,7 +202,7 @@ func Capture(ctx context.Context, d *db.DB, id, root, dbPath, policy string, bin
 			return Snapshot{}, err
 		}
 		g.Count = len(g.Rows)
-		s.Evidence[table] = g
+		s.Evidence[group.name] = g
 	}
 	return s, nil
 }
@@ -232,7 +247,9 @@ func (s *Snapshot) describeRun(row map[string]any, root string) error {
 	if row["gate_rules"] != nil {
 		raw, _ := row["gate_rules"].(string)
 		r.GateRules, err = phase.ParseGateRules(raw)
-		if err != nil || r.GateRules == nil || phase.ValidateGateRulesForChain(chain, r.GateRules) != nil {
+		// The store and evaluator treat a legacy empty map as an explicit
+		// override. For nonempty rules require the complete active chain.
+		if err != nil || r.GateRules == nil || (len(r.GateRules) > 0 && phase.ValidateGateRulesForChain(chain, r.GateRules) != nil) {
 			return invalid
 		}
 	}
@@ -244,6 +261,9 @@ func (s *Snapshot) describeRun(row map[string]any, root string) error {
 	for i := 0; i < len(chain)-1; i++ {
 		from, to := chain[i], chain[i+1]
 		rules, source := phase.DeclaredRules(r, from, to)
+		if source == "default" {
+			source = "default-unless-spec"
+		}
 		t := Transition{Index: i, From: fingerprint(from), To: fingerprint(to), Source: source, Checks: []Check{}}
 		for _, rule := range rules {
 			c := Check{Check: rule.Check, Tier: rule.Tier}
