@@ -145,46 +145,6 @@ var gateRules = map[[2]string][]gateRule{
 	},
 }
 
-// upstreamBlockers preserves the oldest run per project. CreatePortfolio
-// timestamps all children together, so a tie cannot be resolved by SQL row
-// order. Every earliest sibling must clear the check on its own phase chain.
-func upstreamBlockers(upstreams []string, siblings []*Run, target string) (int, []string) {
-	earliest := make(map[string][]*Run)
-	for _, s := range siblings {
-		group := earliest[s.ProjectDir]
-		switch {
-		case len(group) == 0 || s.CreatedAt < group[0].CreatedAt:
-			earliest[s.ProjectDir] = []*Run{s}
-		case s.CreatedAt == group[0].CreatedAt:
-			earliest[s.ProjectDir] = append(group, s)
-		}
-	}
-
-	projects := slices.Sorted(slices.Values(upstreams))
-	var count int
-	var details []string
-	for _, project := range slices.Compact(projects) {
-		var phases []string
-		for _, s := range earliest[project] {
-			if IsTerminalStatus(s.Status) {
-				continue
-			}
-			chain := ResolveChain(s)
-			if idx := ChainPhaseIndex(chain, target); idx >= 0 && ChainPhaseIndex(chain, s.Phase) < idx {
-				phases = append(phases, s.Phase)
-			}
-		}
-		if len(phases) > 0 {
-			count++
-			slices.Sort(phases)
-			for _, phase := range slices.Compact(phases) {
-				details = append(details, fmt.Sprintf("%s at %s", project, phase))
-			}
-		}
-	}
-	return count, details
-}
-
 // evaluateGate checks whether a phase transition should be allowed.
 // Returns gate result, tier, source, structured evidence, and any error.
 func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string, rt RuntrackQuerier, vq VerdictQuerier, pq PortfolioQuerier, dq DepQuerier, bq BudgetQuerier) (result, tier, source string, evidence *GateEvidence, err error) {
@@ -573,6 +533,46 @@ func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string
 		return GatePass, tier, source, evidence, nil
 	}
 	return GateFail, tier, source, evidence, nil
+}
+
+// upstreamBlockers preserves the oldest run per project. CreatePortfolio
+// timestamps all children together, so a tie cannot be resolved by SQL row
+// order. Every earliest sibling must clear the check on its own phase chain.
+func upstreamBlockers(upstreams []string, siblings []*Run, target string) (int, []string) {
+	earliest := make(map[string][]*Run)
+	for _, s := range siblings {
+		group := earliest[s.ProjectDir]
+		switch {
+		case len(group) == 0 || s.CreatedAt < group[0].CreatedAt:
+			earliest[s.ProjectDir] = []*Run{s}
+		case s.CreatedAt == group[0].CreatedAt:
+			earliest[s.ProjectDir] = append(group, s)
+		}
+	}
+
+	projects := slices.Sorted(slices.Values(upstreams))
+	var count int
+	var details []string
+	for _, project := range slices.Compact(projects) {
+		var phases []string
+		for _, s := range earliest[project] {
+			if IsTerminalStatus(s.Status) {
+				continue
+			}
+			chain := ResolveChain(s)
+			if idx := ChainPhaseIndex(chain, target); idx >= 0 && ChainPhaseIndex(chain, s.Phase) < idx {
+				phases = append(phases, s.Phase)
+			}
+		}
+		if len(phases) > 0 {
+			count++
+			slices.Sort(phases)
+			for _, phase := range slices.Compact(phases) {
+				details = append(details, fmt.Sprintf("%s at %s", project, phase))
+			}
+		}
+	}
+	return count, details
 }
 
 // EvaluateGate performs a dry-run gate check for the next transition.
