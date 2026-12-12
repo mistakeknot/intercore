@@ -495,3 +495,219 @@ func TestDatedGeminiNamesAreAcceptedLikeOtherFamilies(t *testing.T) {
 		}
 	}
 }
+
+// mk-5qvgh: another version of the producer's own model is not an independent
+// reviewer. A GPT-6.3 Astra producer drops a GPT-6.2 Astra seat (family
+// conflict) but keeps Sol, which is the same lab and a different family.
+func TestProducerFamilyConflictExcludesOtherVersions(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"astra62", "sol"}}
+	cfg.Dispatch.Tiers["astra62"] = DispatchProfile{Backend: "codex", Model: "gpt-6.2-astra", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-6.3-astra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := refsOf(got); slices.Contains(refs, "astra62") || !slices.Contains(refs, "sol") {
+		t.Fatalf("order %v: an older Astra may not review Astra work, Sol may", refs)
+	}
+	found := false
+	for _, e := range got.Excluded {
+		found = found || (e.ProfileRef == "astra62" && e.Reason == "producer_family_conflict")
+	}
+	if !found {
+		t.Fatalf("lost exclusion evidence: %#v", got.Excluded)
+	}
+	// The exact model keeps its own reason.
+	got, err = NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-6.2-astra")
+	if err != nil || len(got.Excluded) == 0 || got.Excluded[0].ProfileRef != "astra62" || got.Excluded[0].Reason != "producer_model_conflict" {
+		t.Fatalf("exact match must stay producer_model_conflict: %#v err %v", got.Excluded, err)
+	}
+}
+
+func TestModelFamily(t *testing.T) {
+	for id, want := range map[string]string{
+		"gpt-6.3-astra": "openai/astra", "gpt-6.2-astra": "openai/astra", "gpt-6-astra": "openai/astra",
+		"gpt-6.2-sol": "openai/sol", "gpt-6.2-luna": "openai/luna",
+		// The line is the first name token, so a variant shares its parent's
+		// family. Over-matching only removes reviewers; it never admits one.
+		"gpt-5.3-codex-spark": "openai/codex", "gpt-9-fixture-a": "openai/fixture",
+		"gpt-5.4": "openai/gpt", "gpt-5.5": "openai/gpt", "gpt-oss-120b": "openai/oss",
+		"claude-opus-5-5": "anthropic/opus", "claude-opus-5": "anthropic/opus", "claude-fable-5-2": "anthropic/fable",
+		// The older Claude spelling puts the version first.
+		"claude-3-5-sonnet": "anthropic/sonnet", "claude-3.5-sonnet": "anthropic/sonnet", "claude-3-opus": "anthropic/opus",
+		"kimi-code/k3": "moonshot/kimi", "kimi-k4": "moonshot/kimi", "kimi/k3": "moonshot/kimi",
+		"gemini-4-neon": "", "": "",
+	} {
+		if got := modelFamily(id); got != want {
+			t.Errorf("modelFamily(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// mk-5qvgh review (gpt-6.3-astra, 2026-12-11): an identity the family rule
+// cannot parse must not reach review admission. A decorated spelling such as
+// gpt-6.3-astra@20261211 used to canonicalize to itself, match no family and
+// differ from every seat, so the same model could review its own work.
+func TestCanonicalIdentityRejectsUnknownDecorations(t *testing.T) {
+	r := NewResolver(crossLabConfig())
+	// The second group passes the character grammar but names no family, so it
+	// would still differ from every seat (gpt-6.3-astra re-review, 2026-12-11).
+	for _, bad := range []string{"gpt-6.3-astra@20261211", "gpt-6.3-astra:latest", "gpt-6.3-astra latest", "claude-opus-5-5#1",
+		"gpt-6.3-astra.latest", "gpt-6.3-astra.20261211", "gpt-6.3-astra/current", "gpt-6.3-astra/20261211", "gpt-", "claude-opus",
+		// Round 2 (2026-12-12): a path segment outside kimi-code/, and a token
+		// that ends in a separator, still passed the character grammar.
+		"claude-opus-5-5/latest", "gpt-6.3-astra-/current", "gpt-6.3-astra-", "gpt-6.3--astra", "kimi-code/k3/latest"} {
+		if got, err := r.CanonicalModelIdentity(bad); err == nil {
+			t.Errorf("CanonicalModelIdentity(%q) = %q, want an error", bad, got)
+		}
+		if _, err := r.ResolveDispatchRoleForProducer("validation", bad); err == nil {
+			t.Errorf("producer %q was admitted for review", bad)
+		}
+	}
+	for good, want := range map[string]string{
+		"gpt-6.3-astra-2026-12-11": "gpt-6.3-astra", "openai/gpt-6.3-astra": "gpt-6.3-astra",
+		"claude-opus-5-5[1m]": "claude-opus-5-5", "kimi-code/k3": "kimi-code/k3",
+		// The Kimi provider wrapper is normalized, not refused: base ic accepted it.
+		"kimi/kimi-code/k3": "kimi-code/k3", "gemini-4-neon": "gemini-4-neon",
+	} {
+		if got, err := r.CanonicalModelIdentity(good); err != nil || got != want {
+			t.Errorf("CanonicalModelIdentity(%q) = %q, %v; want %q", good, got, err, want)
+		}
+	}
+}
+
+func TestLegacyClaudeSpellingIsSameFamily(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["sonnet55"] = DispatchProfile{Backend: "claude", Model: "claude-sonnet-5-5", ReasoningEffort: "high"}
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"sonnet55", "sol"}}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-3-5-sonnet-20241022")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(refsOf(got), "sonnet55") {
+		t.Fatalf("order %v: a Sonnet seat may not review Sonnet work under the older spelling", refsOf(got))
+	}
+}
+
+// mk-5qvgh round 2: a bare GPT version (gpt-5.6) names no line. Clavain treats
+// gpt-5.6 as gpt-5.6-sol, so a Sol seat must not review it, and no other OpenAI
+// line may either; a different lab still can.
+func TestBareGPTProducerConflictsWithEveryOpenAILine(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"sol", "astra62", "kimi"}}
+	cfg.Dispatch.Tiers["astra62"] = DispatchProfile{Backend: "codex", Model: "gpt-6.2-astra", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-5.6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := refsOf(got)
+	if slices.Contains(refs, "sol") || slices.Contains(refs, "astra62") || !slices.Contains(refs, "opus") {
+		t.Fatalf("order %v: no OpenAI line may review a bare GPT producer; another lab may", refs)
+	}
+	for _, ref := range []string{"sol", "astra62"} {
+		found := false
+		for _, e := range got.Excluded {
+			found = found || (e.ProfileRef == ref && e.Reason == "producer_family_conflict")
+		}
+		if !found {
+			t.Fatalf("%s lost its producer_family_conflict evidence: %#v", ref, got.Excluded)
+		}
+	}
+	// A named line still keeps the other OpenAI lines eligible.
+	got, err = NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-5.6-sol")
+	if err != nil || !slices.Contains(refsOf(got), "astra62") || slices.Contains(refsOf(got), "sol") {
+		t.Fatalf("gpt-5.6-sol producer: order %v err %v", refsOf(got), err)
+	}
+}
+
+func TestFamiliesConflict(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"openai/astra", "openai/astra", true}, {"openai/astra", "openai/sol", false},
+		{"openai/gpt", "openai/sol", true}, {"openai/sol", "openai/gpt", true}, {"openai/gpt", "openai/oss", true},
+		{"openai/gpt", "anthropic/opus", false}, {"", "", false}, {"", "openai/gpt", false},
+	} {
+		if got := familiesConflict(tc.a, tc.b); got != tc.want {
+			t.Errorf("familiesConflict(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// mk-5qvgh: callers that launch a reviewer without resolving the role here ask
+// ReviewerIndependence. For every pair, role resolution with that model as a
+// seat must reach the same verdict, judge the same identity and launch the
+// same model, including an alias on a dated model (round 3).
+func TestReviewerIndependenceMatchesRoleResolution(t *testing.T) {
+	for _, tc := range []struct {
+		producer, model, reason string
+	}{
+		{"gpt-6.3-astra", "gpt-6.2-astra", "producer_family_conflict"},
+		{"gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "producer_model_conflict"},
+		{"openai/gpt-6.3-astra", "codex:gpt-6.3-astra", "producer_model_conflict"},
+		{"gpt-6.3-astra", "gpt-6-sol", ""},
+		{"gpt-5.6", "gpt-6-sol", "producer_family_conflict"},
+		{"claude-opus-5", "opus", "producer_model_conflict"}, {"claude-opus-5-5", "opus", "producer_family_conflict"},
+		{"claude-opus-5-5", "claude-opus-5", "producer_family_conflict"},
+		{"claude-3-5-sonnet-20241022", "claude-sonnet-5", "producer_family_conflict"},
+		{"claude-opus-5-5", "gpt-6.2-astra", ""},
+		{"gemini-4-neon", "gemini-4-flare", "producer_lab_conflict"},
+		{"gemini-4-neon", "gemini", "producer_model_conflict"},
+		{"kimi/kimi-code/k3", "kimi-code/k3", "producer_model_conflict"},
+		// The undated name is aliased to Opus, so the dated spelling is
+		// launched and judged as Opus, not as Sol.
+		{"gpt-6.3-astra", "gpt-6-astra-20261101", ""},
+		{"claude-opus-5", "gpt-6-astra-20261101", "producer_model_conflict"},
+	} {
+		t.Run(tc.producer+" by "+tc.model, func(t *testing.T) {
+			cfg := crossLabConfig()
+			cfg.Dispatch.ModelAliases["gemini"] = "gemini-4-neon"
+			cfg.Dispatch.ModelAliases["gpt-6-astra"] = "claude-opus-5"
+			// The seat under test, with two anchors so some candidate always
+			// survives: no producer here conflicts with both Sonnet and Sol.
+			cfg.Dispatch.Roles = map[string]string{"validation": "seat"}
+			cfg.Dispatch.Tiers = map[string]DispatchProfile{
+				"seat":   {Backend: "codex", Model: tc.model, ReasoningEffort: "high", Fallbacks: []string{"sonnet", "sol"}},
+				"sonnet": {Backend: "claude", Model: "claude-sonnet-5", ReasoningEffort: "high"},
+				"sol":    {Backend: "codex", Model: "gpt-6-sol", ReasoningEffort: "high"},
+			}
+			r := NewResolver(cfg)
+			got, err := r.ReviewerIndependence(tc.producer, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Reason != tc.reason || got.Independent != (tc.reason == "") {
+				t.Fatalf("got %+v, want reason %q", got, tc.reason)
+			}
+			resolved, err := r.ResolveDispatchRoleForProducer("validation", tc.producer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seat, eligible := candidateByRef(resolved, "seat")
+			if eligible != got.Independent {
+				t.Fatalf("standalone independent=%v, role resolution eligible=%v (%#v)", got.Independent, eligible, resolved.Excluded)
+			}
+			if !eligible {
+				for _, e := range resolved.Excluded {
+					if e.ProfileRef == "seat" {
+						seat = e.DispatchCandidate
+						if e.Reason != got.Reason {
+							t.Fatalf("role resolution excluded for %q, standalone %q", e.Reason, got.Reason)
+						}
+					}
+				}
+			}
+			if seat.Profile.Model != got.LaunchModel || seat.Profile.ModelIdentity != got.ModelIdentity {
+				t.Fatalf("role resolution launches %q judged %q; standalone launches %q judged %q",
+					seat.Profile.Model, seat.Profile.ModelIdentity, got.LaunchModel, got.ModelIdentity)
+			}
+		})
+	}
+	r := NewResolver(crossLabConfig())
+	for _, tc := range [][2]string{{"gpt-6.3-astra.latest", "gpt-6-sol"}, {"gpt-6.3-astra", "claude-opus-5-5/latest"}, {"", "gpt-6-sol"}} {
+		if got, err := r.ReviewerIndependence(tc[0], tc[1]); err == nil {
+			t.Errorf("%q reviewed by %q: got %+v, want an error", tc[0], tc[1], got)
+		}
+	}
+}

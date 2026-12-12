@@ -138,6 +138,22 @@ func TestRouteIdentity(t *testing.T) {
 	s.runAll("route-identity", cases)
 }
 
+// mk-5qvgh round 3: the answer binds approval to launch_model and
+// policy_hash, and usage errors never fall back to another policy.
+func TestRouteIndependence(t *testing.T) {
+	s := newSandbox(t)
+	ind := func(args ...string) []string { return append([]string{"--json", "route", "independence"}, args...) }
+	s.runAll("route-independence", []runcase{
+		{Label: "same line", Args: ind("--policy={POLICY}", "--producer=gpt-6.3-astra", "--model=gpt-6.2-astra")},
+		{Label: "other lab", Args: ind("--policy={POLICY}", "--producer=gpt-6.3-astra", "--model=claude-opus-5-5")},
+		{Label: "alias", Args: ind("--policy={POLICY}", "--producer=gpt-6.3-astra", "--model=opus")},
+		{Label: "misspelt policy flag", Args: ind("--polcy={ROOT}/none.yaml", "--producer=gpt-6.3-astra", "--model=opus")},
+		{Label: "positional", Args: ind("--policy={POLICY}", "--producer=gpt-6.3-astra", "--model=opus", "extra")},
+		{Label: "policy changed", Args: ind("--policy={POLICY}", "--policy-hash=0000", "--producer=gpt-6.3-astra", "--model=opus")},
+		{Label: "text", Args: []string{"route", "independence", "--policy={POLICY}", "--producer=gpt-6.3-astra", "--model=gpt-6.2-astra"}},
+	})
+}
+
 func TestRouteUnknownSubcommand(t *testing.T) {
 	s := newSandbox(t)
 	cases := []runcase{

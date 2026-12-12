@@ -23,6 +23,11 @@ func stripModelDecoration(model string) string {
 			model = strings.TrimPrefix(model, provider+"/")
 			model = strings.TrimPrefix(model, provider+":")
 		}
+		// kimi/ is a provider wrapper only around a full kimi-code/ ID; kimi/k3
+		// is left for the configured alias to expand.
+		if strings.HasPrefix(model, "kimi/kimi-code/") {
+			model = strings.TrimPrefix(model, "kimi/")
+		}
 		if model == previous {
 			break
 		}
@@ -64,7 +69,12 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if knownModelFamily(expanded) {
+	// A seated lab's identity must also name its family: a spelling such as
+	// gpt-6.3-astra.latest passes the character grammar, names no family, and
+	// would differ from every seat, so the same model could review itself.
+	// Gemini has no per-line families; producer_lab_conflict covers it.
+	if knownModelFamily(expanded) && identityGrammar.MatchString(expanded) &&
+		(modelFamily(expanded) != "" || modelLab(expanded) == "google") {
 		return expanded, nil
 	}
 	return "", fmt.Errorf("unknown model identity %q: configure dispatch.model_aliases with a concrete model ID", model)
@@ -107,20 +117,9 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	candidates := append([]DispatchCandidate{{ProfileRef: resolved.ProfileRef, Profile: resolved.Profile}}, resolved.FallbackChain...)
 	eligible := []DispatchCandidate{}
 	for i, candidate := range candidates {
-		model, err := r.expandModelAlias(candidate.Profile.Model)
+		model, err := r.launchModel(candidate.Profile.Model)
 		if err != nil {
 			return ResolvedDispatch{}, err
-		}
-		// An alias on the undated name pins every dated spelling of it. Judge and
-		// dispatch the same model: otherwise the dated name goes to its own
-		// backend while the alias target decides which lab it counts as.
-		undated := snapshotSuffix.ReplaceAllString(model, "")
-		pinned, err := r.expandModelAlias(undated)
-		if err != nil {
-			return ResolvedDispatch{}, err
-		}
-		if pinned != undated {
-			model = pinned
 		}
 		candidate.Profile.Model = model
 		identity, err := r.CanonicalModelIdentity(model)
@@ -131,22 +130,14 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		if candidate.Profile.Role == "" {
 			candidate.Profile.Role = role
 		}
-		if producer != "" && identity == resolved.ProducerModel {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_model_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_model_conflict"
+		if producer != "" {
+			if reason := conflictReason(identity, resolved.ProducerModel); reason != "" {
+				resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, reason})
+				if i == 0 {
+					resolved.FallbackReason = reason
+				}
+				continue
 			}
-			continue
-		}
-		// A Gemini producer is never reviewed by any Google seat, not only the
-		// same model: the Gemini line is one lab's output, and the review tool
-		// treats lab independence as the point for it.
-		if producer != "" && modelLab(resolved.ProducerModel) == "google" && modelLab(identity) == "google" {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_lab_conflict"
-			}
-			continue
 		}
 		eligible = append(eligible, candidate)
 	}
@@ -174,11 +165,157 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	return resolved, nil
 }
 
+// conflictReason says why a reviewer identity is not independent of a producer
+// identity, or "" when it is. Both are canonical. Order matters only for the
+// recorded reason: the exact model keeps producer_model_conflict so older
+// receipts read alike.
+//   - producer_model_conflict: the same model.
+//   - producer_family_conflict (mk-5qvgh): another version of the producer's
+//     own line (gpt-6.2-astra on gpt-6.3-astra work).
+//   - producer_lab_conflict: a Gemini producer is never reviewed by any Google
+//     seat, since the review tool treats lab independence as the point for it.
+func conflictReason(identity, producer string) string {
+	switch {
+	case identity == producer:
+		return "producer_model_conflict"
+	case familiesConflict(modelFamily(identity), modelFamily(producer)):
+		return "producer_family_conflict"
+	case modelLab(producer) == "google" && modelLab(identity) == "google":
+		return "producer_lab_conflict"
+	}
+	return ""
+}
+
+// launchModel is the model role resolution sends a seat to: its aliases
+// expanded, and an alias on the undated name pinning every dated spelling of
+// it. Judge and dispatch the same model: otherwise the dated name goes to its
+// own backend while the alias target decides which lab it counts as.
+func (r *Resolver) launchModel(model string) (string, error) {
+	expanded, err := r.expandModelAlias(model)
+	if err != nil {
+		return "", err
+	}
+	undated := snapshotSuffix.ReplaceAllString(expanded, "")
+	pinned, err := r.expandModelAlias(undated)
+	if err != nil {
+		return "", err
+	}
+	if pinned != undated {
+		expanded = pinned
+	}
+	return expanded, nil
+}
+
+// Independence is the review-admission rule for one producer and one reviewer
+// model, for callers that launch a model without resolving a role here (a
+// replayed resolved route, a spawned review seat). It applies the same rules
+// as ResolveDispatchRoleForProducer. Reason is "" when the model is
+// independent; an identity that cannot be canonicalized is an error.
+//
+// The approval covers LaunchModel, the model role resolution would send the
+// work to, under the policy bytes PolicyHash names. A caller launches
+// LaunchModel, not its own spelling: an alias may name another lab entirely
+// (mk-5qvgh round 3).
+type Independence struct {
+	ProducerIdentity string `json:"producer_identity"`
+	ModelIdentity    string `json:"model_identity"`
+	LaunchModel      string `json:"launch_model"`
+	PolicyHash       string `json:"policy_hash,omitempty"`
+	Independent      bool   `json:"independent"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+func (r *Resolver) ReviewerIndependence(producer, model string) (Independence, error) {
+	producerID, err := r.CanonicalModelIdentity(producer)
+	if err != nil {
+		return Independence{}, fmt.Errorf("producer: %w", err)
+	}
+	launch, err := r.launchModel(model)
+	if err != nil {
+		return Independence{}, fmt.Errorf("model: %w", err)
+	}
+	modelID, err := r.CanonicalModelIdentity(launch)
+	if err != nil {
+		return Independence{}, fmt.Errorf("model: %w", err)
+	}
+	reason := conflictReason(modelID, producerID)
+	return Independence{ProducerIdentity: producerID, ModelIdentity: modelID, LaunchModel: launch,
+		PolicyHash: r.cfg.PolicyHash, Independent: reason == "", Reason: reason}, nil
+}
+
 // CandidateReorder records a policy reordering of eligible profiles by reference.
 type CandidateReorder struct {
 	From []string `json:"from"`
 	To   []string `json:"to"`
 }
+
+// identityGrammar is the one spelling a canonical identity may have once
+// providers, context tags, aliases and dated snapshots are removed: lowercase
+// name tokens joined by single dots and dashes, never ending in one. Only Kimi
+// Code's documented IDs carry a path segment (kimi-code/k3). Anything else,
+// such as gpt-6.3-astra@20261211, gpt-6.3-astra:latest, claude-opus-5-5/latest
+// or gpt-6.3-astra-/current, fails closed: it would name a model no seat
+// names, and a decoration must never make a model look independent of itself.
+var identityGrammar = regexp.MustCompile(`^(?:kimi-code/)?[a-z0-9]+(?:[.-][a-z0-9]+)*$`)
+
+var (
+	gptFamily    = regexp.MustCompile(`^gpt-\d+(?:\.\d+)*-([a-z]+)(?:-|$)`)
+	gptBase      = regexp.MustCompile(`^gpt-\d+(?:\.\d+)*$`)
+	gptOSS       = regexp.MustCompile(`^gpt-oss(?:-|$)`)
+	claudeFamily = regexp.MustCompile(`^claude-([a-z]+)-\d`)
+	claudeLegacy = regexp.MustCompile(`^claude-\d+(?:[.-]\d+)*-([a-z]+)(?:-|$)`)
+	kimiFamily   = regexp.MustCompile(`^kimi(?:-code)?[/-]`)
+)
+
+// modelFamily names a model line across its versions ("openai/astra" for
+// gpt-6.2-astra and gpt-6.3-astra), or "" when the identity names no line.
+// The line is the first name token after the version, so a variant such as
+// gpt-5.3-codex-spark shares its parent's family: over-matching only removes
+// reviewers, never admits one. Clavain's tests compare its partition with
+// config/roster-families.yaml through `ic route identity --json`.
+func modelFamily(identity string) string {
+	switch {
+	case gptOSS.MatchString(identity):
+		return "openai/oss"
+	case gptBase.MatchString(identity):
+		return "openai/gpt"
+	}
+	if m := gptFamily.FindStringSubmatch(identity); m != nil {
+		return "openai/" + m[1]
+	}
+	if m := claudeFamily.FindStringSubmatch(identity); m != nil {
+		return "anthropic/" + m[1]
+	}
+	if m := claudeLegacy.FindStringSubmatch(identity); m != nil {
+		return "anthropic/" + m[1]
+	}
+	if kimiFamily.MatchString(identity) {
+		return "moonshot/kimi"
+	}
+	return ""
+}
+
+// familiesConflict reports whether a reviewer of family a could be the same
+// model line as a producer of family b. A bare GPT version (gpt-5.6, family
+// openai/gpt) names no line: Clavain treats gpt-5.6 as gpt-5.6-sol, and the
+// next bare name could be any line, so it conflicts with every OpenAI family.
+// Over-matching only removes reviewers, never admits one.
+func familiesConflict(a, b string) bool {
+	switch {
+	case a == "" || b == "":
+		return false
+	case a == b:
+		return true
+	case a == "openai/gpt":
+		return strings.HasPrefix(b, "openai/")
+	case b == "openai/gpt":
+		return strings.HasPrefix(a, "openai/")
+	}
+	return false
+}
+
+// ModelFamily is modelFamily for callers outside the package.
+func ModelFamily(identity string) string { return modelFamily(identity) }
 
 // modelLab names the lab behind a canonical model identity, or "" if unknown.
 func modelLab(identity string) string {

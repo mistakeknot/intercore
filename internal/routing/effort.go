@@ -36,9 +36,13 @@ type EffortOverrideApplication struct {
 }
 
 var backendEffortOrders = map[string][]string{
-	"codex/gpt-6-*":          {"low", "medium", "high", "xhigh"},
-	"codex/gpt-6.1-*":        {"low", "medium", "high", "xhigh"},
-	"codex/gpt-6.2-*":        {"low", "medium", "high", "xhigh"},
+	"codex/gpt-6-*":   {"low", "medium", "high", "xhigh"},
+	"codex/gpt-6.1-*": {"low", "medium", "high", "xhigh"},
+	"codex/gpt-6.2-*": {"low", "medium", "high", "xhigh"},
+	// Same ladder as 6.2: the codex-cli 0.177.1 catalog lists max and ultra
+	// for 6, 6.1 and 6.2 as well, none of them dispatch-verified, and no seat
+	// asks for them, so they stay out for every version alike.
+	"codex/gpt-6.3-*":        {"low", "medium", "high", "xhigh"},
 	"claude/claude-opus-*":   {"medium", "high"},
 	"claude/claude-sonnet-*": {"medium", "high"},
 	"kimi/kimi-code/k3":      {"high"},
@@ -58,6 +62,10 @@ func effortOrder(profile DispatchProfile) ([]string, bool) {
 		// Same reason as gpt-6.1 above: "gpt-6.2-" matches neither earlier
 		// prefix, so a floored plan-review on a GPT-6.2 seat found no eligible model.
 		key = "codex/gpt-6.2-*"
+	case profile.Backend == "codex" && strings.HasPrefix(profile.ModelIdentity, "gpt-6.3-"):
+		// mk-5qvgh: without this case every floored dispatch on a GPT-6.3 seat
+		// was excluded as unsupported_adapter and silently fell back to 6.2.
+		key = "codex/gpt-6.3-*"
 	case profile.Backend == "claude" && strings.HasPrefix(profile.ModelIdentity, "claude-opus-"):
 		key = "claude/claude-opus-*"
 	case profile.Backend == "claude" && strings.HasPrefix(profile.ModelIdentity, "claude-sonnet-"):
