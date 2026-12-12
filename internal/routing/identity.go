@@ -117,20 +117,9 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	candidates := append([]DispatchCandidate{{ProfileRef: resolved.ProfileRef, Profile: resolved.Profile}}, resolved.FallbackChain...)
 	eligible := []DispatchCandidate{}
 	for i, candidate := range candidates {
-		model, err := r.expandModelAlias(candidate.Profile.Model)
+		model, err := r.launchModel(candidate.Profile.Model)
 		if err != nil {
 			return ResolvedDispatch{}, err
-		}
-		// An alias on the undated name pins every dated spelling of it. Judge and
-		// dispatch the same model: otherwise the dated name goes to its own
-		// backend while the alias target decides which lab it counts as.
-		undated := snapshotSuffix.ReplaceAllString(model, "")
-		pinned, err := r.expandModelAlias(undated)
-		if err != nil {
-			return ResolvedDispatch{}, err
-		}
-		if pinned != undated {
-			model = pinned
 		}
 		candidate.Profile.Model = model
 		identity, err := r.CanonicalModelIdentity(model)
@@ -197,9 +186,11 @@ func conflictReason(identity, producer string) string {
 	return ""
 }
 
-// candidateIdentity canonicalizes a seat's model exactly as role resolution
-// does: an alias on the undated name pins every dated spelling of it.
-func (r *Resolver) candidateIdentity(model string) (string, error) {
+// launchModel is the model role resolution sends a seat to: its aliases
+// expanded, and an alias on the undated name pinning every dated spelling of
+// it. Judge and dispatch the same model: otherwise the dated name goes to its
+// own backend while the alias target decides which lab it counts as.
+func (r *Resolver) launchModel(model string) (string, error) {
 	expanded, err := r.expandModelAlias(model)
 	if err != nil {
 		return "", err
@@ -212,7 +203,7 @@ func (r *Resolver) candidateIdentity(model string) (string, error) {
 	if pinned != undated {
 		expanded = pinned
 	}
-	return r.CanonicalModelIdentity(expanded)
+	return expanded, nil
 }
 
 // Independence is the review-admission rule for one producer and one reviewer
@@ -220,9 +211,16 @@ func (r *Resolver) candidateIdentity(model string) (string, error) {
 // replayed resolved route, a spawned review seat). It applies the same rules
 // as ResolveDispatchRoleForProducer. Reason is "" when the model is
 // independent; an identity that cannot be canonicalized is an error.
+//
+// The approval covers LaunchModel, the model role resolution would send the
+// work to, under the policy bytes PolicyHash names. A caller launches
+// LaunchModel, not its own spelling: an alias may name another lab entirely
+// (mk-5qvgh round 3).
 type Independence struct {
 	ProducerIdentity string `json:"producer_identity"`
 	ModelIdentity    string `json:"model_identity"`
+	LaunchModel      string `json:"launch_model"`
+	PolicyHash       string `json:"policy_hash,omitempty"`
 	Independent      bool   `json:"independent"`
 	Reason           string `json:"reason,omitempty"`
 }
@@ -232,12 +230,17 @@ func (r *Resolver) ReviewerIndependence(producer, model string) (Independence, e
 	if err != nil {
 		return Independence{}, fmt.Errorf("producer: %w", err)
 	}
-	modelID, err := r.candidateIdentity(model)
+	launch, err := r.launchModel(model)
+	if err != nil {
+		return Independence{}, fmt.Errorf("model: %w", err)
+	}
+	modelID, err := r.CanonicalModelIdentity(launch)
 	if err != nil {
 		return Independence{}, fmt.Errorf("model: %w", err)
 	}
 	reason := conflictReason(modelID, producerID)
-	return Independence{ProducerIdentity: producerID, ModelIdentity: modelID, Independent: reason == "", Reason: reason}, nil
+	return Independence{ProducerIdentity: producerID, ModelIdentity: modelID, LaunchModel: launch,
+		PolicyHash: r.cfg.PolicyHash, Independent: reason == "", Reason: reason}, nil
 }
 
 // CandidateReorder records a policy reordering of eligible profiles by reference.

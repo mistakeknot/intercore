@@ -1,0 +1,55 @@
+=== same line
+$ ic --json route independence --policy=<SANDBOX>/plugin/config/routing.yaml --producer=gpt-6.3-astra --model=gpt-6.2-astra
+exit: 4
+--- stdout
+{"producer_identity":"gpt-6.3-astra","model_identity":"gpt-6.2-astra","launch_model":"gpt-6.2-astra","policy_hash":"76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e","independent":false,"reason":"producer_family_conflict"}
+--- stderr
+
+
+=== other lab
+$ ic --json route independence --policy=<SANDBOX>/plugin/config/routing.yaml --producer=gpt-6.3-astra --model=claude-opus-5-5
+exit: 0
+--- stdout
+{"producer_identity":"gpt-6.3-astra","model_identity":"claude-opus-5-5","launch_model":"claude-opus-5-5","policy_hash":"76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e","independent":true}
+--- stderr
+
+
+=== alias
+$ ic --json route independence --policy=<SANDBOX>/plugin/config/routing.yaml --producer=gpt-6.3-astra --model=opus
+exit: 0
+--- stdout
+{"producer_identity":"gpt-6.3-astra","model_identity":"claude-opus-5-5","launch_model":"claude-opus-5-5","policy_hash":"76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e","independent":true}
+--- stderr
+
+
+=== misspelt policy flag
+$ ic --json route independence --polcy=<SANDBOX>/none.yaml --producer=gpt-6.3-astra --model=opus
+exit: 3
+--- stdout
+--- stderr
+{"time":"<TIME>","level":"ERROR","msg":"route independence: unknown flags","flags":["polcy"]}
+
+
+=== positional
+$ ic --json route independence --policy=<SANDBOX>/plugin/config/routing.yaml --producer=gpt-6.3-astra --model=opus extra
+exit: 3
+--- stdout
+--- stderr
+{"time":"<TIME>","level":"ERROR","msg":"route independence: unexpected arguments (use --flag=value)","args":["extra"]}
+
+
+=== policy changed
+$ ic --json route independence --policy=<SANDBOX>/plugin/config/routing.yaml --policy-hash=0000 --producer=gpt-6.3-astra --model=opus
+exit: 2
+--- stdout
+--- stderr
+{"time":"<TIME>","level":"ERROR","msg":"route independence: the policy changed since it was verified","policy":"<SANDBOX>/plugin/config/routing.yaml","verified":"0000","now":"76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e"}
+
+
+=== text
+$ ic route independence --policy=<SANDBOX>/plugin/config/routing.yaml --producer=gpt-6.3-astra --model=gpt-6.2-astra
+exit: 4
+--- stdout
+producer_family_conflict
+--- stderr
+

@@ -635,12 +635,11 @@ func TestFamiliesConflict(t *testing.T) {
 	}
 }
 
-// mk-5qvgh round 2: callers that launch a reviewer without resolving the role
-// here ask ReviewerIndependence. It must agree with role resolution.
+// mk-5qvgh: callers that launch a reviewer without resolving the role here ask
+// ReviewerIndependence. For every pair, role resolution with that model as a
+// seat must reach the same verdict, judge the same identity and launch the
+// same model, including an alias on a dated model (round 3).
 func TestReviewerIndependenceMatchesRoleResolution(t *testing.T) {
-	cfg := crossLabConfig()
-	cfg.Dispatch.ModelAliases["gemini"] = "gemini-4-neon"
-	r := NewResolver(cfg)
 	for _, tc := range []struct {
 		producer, model, reason string
 	}{
@@ -654,16 +653,58 @@ func TestReviewerIndependenceMatchesRoleResolution(t *testing.T) {
 		{"claude-3-5-sonnet-20241022", "claude-sonnet-5", "producer_family_conflict"},
 		{"claude-opus-5-5", "gpt-6.2-astra", ""},
 		{"gemini-4-neon", "gemini-4-flare", "producer_lab_conflict"},
+		{"gemini-4-neon", "gemini", "producer_model_conflict"},
 		{"kimi/kimi-code/k3", "kimi-code/k3", "producer_model_conflict"},
+		// The undated name is aliased to Opus, so the dated spelling is
+		// launched and judged as Opus, not as Sol.
+		{"gpt-6.3-astra", "gpt-6-astra-20261101", ""},
+		{"claude-opus-5", "gpt-6-astra-20261101", "producer_model_conflict"},
 	} {
-		got, err := r.ReviewerIndependence(tc.producer, tc.model)
-		if err != nil {
-			t.Fatalf("%s reviewed by %s: %v", tc.producer, tc.model, err)
-		}
-		if got.Reason != tc.reason || got.Independent != (tc.reason == "") {
-			t.Errorf("%s reviewed by %s: got %+v, want reason %q", tc.producer, tc.model, got, tc.reason)
-		}
+		t.Run(tc.producer+" by "+tc.model, func(t *testing.T) {
+			cfg := crossLabConfig()
+			cfg.Dispatch.ModelAliases["gemini"] = "gemini-4-neon"
+			cfg.Dispatch.ModelAliases["gpt-6-astra"] = "claude-opus-5"
+			// The seat under test, with two anchors so some candidate always
+			// survives: no producer here conflicts with both Sonnet and Sol.
+			cfg.Dispatch.Roles = map[string]string{"validation": "seat"}
+			cfg.Dispatch.Tiers = map[string]DispatchProfile{
+				"seat":   {Backend: "codex", Model: tc.model, ReasoningEffort: "high", Fallbacks: []string{"sonnet", "sol"}},
+				"sonnet": {Backend: "claude", Model: "claude-sonnet-5", ReasoningEffort: "high"},
+				"sol":    {Backend: "codex", Model: "gpt-6-sol", ReasoningEffort: "high"},
+			}
+			r := NewResolver(cfg)
+			got, err := r.ReviewerIndependence(tc.producer, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Reason != tc.reason || got.Independent != (tc.reason == "") {
+				t.Fatalf("got %+v, want reason %q", got, tc.reason)
+			}
+			resolved, err := r.ResolveDispatchRoleForProducer("validation", tc.producer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seat, eligible := candidateByRef(resolved, "seat")
+			if eligible != got.Independent {
+				t.Fatalf("standalone independent=%v, role resolution eligible=%v (%#v)", got.Independent, eligible, resolved.Excluded)
+			}
+			if !eligible {
+				for _, e := range resolved.Excluded {
+					if e.ProfileRef == "seat" {
+						seat = e.DispatchCandidate
+						if e.Reason != got.Reason {
+							t.Fatalf("role resolution excluded for %q, standalone %q", e.Reason, got.Reason)
+						}
+					}
+				}
+			}
+			if seat.Profile.Model != got.LaunchModel || seat.Profile.ModelIdentity != got.ModelIdentity {
+				t.Fatalf("role resolution launches %q judged %q; standalone launches %q judged %q",
+					seat.Profile.Model, seat.Profile.ModelIdentity, got.LaunchModel, got.ModelIdentity)
+			}
+		})
 	}
+	r := NewResolver(crossLabConfig())
 	for _, tc := range [][2]string{{"gpt-6.3-astra.latest", "gpt-6-sol"}, {"gpt-6.3-astra", "claude-opus-5-5/latest"}, {"", "gpt-6-sol"}} {
 		if got, err := r.ReviewerIndependence(tc[0], tc[1]); err == nil {
 			t.Errorf("%q reviewed by %q: got %+v, want an error", tc[0], tc[1], got)

@@ -35,7 +35,9 @@ Subcommands:
   dispatch --tier=<name>                            Resolve a dispatch tier to model
   dispatch --role=<name> [--policy=<path>] [--context-file=<json>] [--effort-override=<level>] [--policy-profile=<name>] [--producer-identity=<id>] [--calibration=<path>] --json  Resolve independent role profiles
   identity --model=<id>                            Canonical model identity for review separation
-  independence --producer=<id> --model=<id>        Whether a reviewer model is independent of a producer (exit 0 yes, 4 no)
+  independence --producer=<id> --model=<id> [--policy-hash=<sha256>]
+                                                    Whether a reviewer model is independent of a producer (exit 0 yes, 4 no);
+                                                    approval covers launch_model under policy_hash
   dispatch --type=<name> [--phase=<p>]             Resolve subagent type to model
   table   [--phase=<p>]                             Show full routing table
   record  --agent=<a> --model=<m> --rule=<r> ...    Record a routing decision
@@ -82,37 +84,7 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 		}
 		return 0
 	case "independence":
-		// mk-5qvgh: a caller that launches a reviewer without resolving the role
-		// here (a replayed resolved route, a spawned review seat) asks this. An
-		// older ic has no such command and fails, so the call also proves the
-		// resolver applies family exclusion.
-		f := cli.ParseFlags(args[1:])
-		cfg, err := loadSelectedRoutingConfig(f.String("policy", ""))
-		if err != nil {
-			slog.Error("route independence", "error", err)
-			return 2
-		}
-		producer, model := f.String("producer", ""), f.String("model", "")
-		if producer == "" || model == "" {
-			slog.Error("route independence: --producer and --model are required")
-			return 3
-		}
-		got, err := routing.NewResolver(cfg).ReviewerIndependence(producer, model)
-		if err != nil {
-			slog.Error("route independence", "error", err)
-			return 1
-		}
-		if flagJSON {
-			_ = json.NewEncoder(os.Stdout).Encode(got)
-		} else if got.Independent {
-			fmt.Println("independent")
-		} else {
-			fmt.Println(got.Reason)
-		}
-		if !got.Independent {
-			return exitConstraintViolation
-		}
-		return 0
+		return cmdRouteIndependence(ctx, args[1:])
 	case "table":
 		return cmdRouteTable(ctx, args[1:])
 	case "record":
@@ -127,6 +99,64 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 		slog.Error("route: unknown subcommand", "subcommand", args[0])
 		return 3
 	}
+}
+
+// cmdRouteIndependence answers review admission for one producer and one
+// reviewer model (mk-5qvgh). A caller that launches a reviewer without
+// resolving the role here (a replayed resolved route, a spawned review seat)
+// asks this. An older ic has no such command and fails, so the call also
+// proves the resolver applies family exclusion.
+//
+// Approval binds to the answer's launch_model and policy_hash. --policy-hash
+// names the policy bytes the caller already verified: a policy that changed
+// since is refused (exit 2) rather than judged by other aliases. A misspelt
+// flag or a stray argument is refused (exit 3) before any policy is chosen,
+// so a typo can never fall back to the environment's policy.
+func cmdRouteIndependence(_ context.Context, args []string) int {
+	f := cli.ParseFlags(args)
+	if bad := f.Unknown("policy", "policy-hash", "producer", "model"); len(bad) > 0 {
+		slog.Error("route independence: unknown flags", "flags", bad)
+		return exitMalformed
+	}
+	if len(f.Positionals) > 0 {
+		slog.Error("route independence: unexpected arguments (use --flag=value)", "args", f.Positionals)
+		return exitMalformed
+	}
+	producer, model := f.String("producer", ""), f.String("model", "")
+	if producer == "" || model == "" {
+		slog.Error("route independence: --producer and --model are required")
+		return exitMalformed
+	}
+	wantHash, pinned := f.StringPtr("policy-hash"), f.Has("policy-hash")
+	if pinned && (wantHash == nil || *wantHash == "") {
+		slog.Error("route independence: --policy-hash needs a value")
+		return exitMalformed
+	}
+	cfg, err := loadSelectedRoutingConfig(f.String("policy", ""))
+	if err != nil {
+		slog.Error("route independence", "error", err)
+		return 2
+	}
+	if pinned && *wantHash != cfg.PolicyHash {
+		slog.Error("route independence: the policy changed since it was verified", "policy", cfg.PolicySource, "verified", *wantHash, "now", cfg.PolicyHash)
+		return 2
+	}
+	got, err := routing.NewResolver(cfg).ReviewerIndependence(producer, model)
+	if err != nil {
+		slog.Error("route independence", "error", err)
+		return 1
+	}
+	if flagJSON {
+		_ = json.NewEncoder(os.Stdout).Encode(got)
+	} else if got.Independent {
+		fmt.Println("independent")
+	} else {
+		fmt.Println(got.Reason)
+	}
+	if !got.Independent {
+		return exitConstraintViolation
+	}
+	return 0
 }
 
 // Exit codes for `ic route decide` — the spec's typed failures (§3, Q-3.2).
