@@ -60,12 +60,16 @@ func (r *Resolver) expandModelAlias(model string) (string, error) {
 // CanonicalModelIdentity compares model families conservatively across provider
 // wrappers, context-window decorations, configured aliases and dated snapshots.
 // Unknown symbolic aliases fail closed instead of being treated as independent.
+//
+// The identity is derived from the model launchModel sends the work to: its
+// undated name, or the snapshot that name is pinned to. Judging a model and
+// judging what it launches therefore always agree.
 func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
-	expanded, err := r.expandModelAlias(model)
+	launch, err := r.launchModel(model)
 	if err != nil {
 		return "", err
 	}
-	expanded, err = r.expandModelAlias(snapshotSuffix.ReplaceAllString(expanded, ""))
+	expanded, err := r.expandModelAlias(snapshotSuffix.ReplaceAllString(launch, ""))
 	if err != nil {
 		return "", err
 	}
@@ -190,20 +194,34 @@ func conflictReason(identity, producer string) string {
 // expanded, and an alias on the undated name pinning every dated spelling of
 // it. Judge and dispatch the same model: otherwise the dated name goes to its
 // own backend while the alias target decides which lab it counts as.
+//
+// It repeats until neither rule applies. A pin may name a dated model whose
+// own undated name is aliased again; stopping after one hop launched one model
+// while judging another, so a producer could review itself (GPT-6.3 Astra
+// review of e9bee86a, P1). A cycle through a pin fails closed, like a plain
+// alias cycle.
 func (r *Resolver) launchModel(model string) (string, error) {
-	expanded, err := r.expandModelAlias(model)
-	if err != nil {
-		return "", err
+	seen := map[string]bool{}
+	for {
+		expanded, err := r.expandModelAlias(model)
+		if err != nil {
+			return "", err
+		}
+		if seen[expanded] {
+			return "", fmt.Errorf("cyclic dispatch model alias through a snapshot pin at %q", expanded)
+		}
+		seen[expanded] = true
+		undated := snapshotSuffix.ReplaceAllString(expanded, "")
+		pinned, err := r.expandModelAlias(undated)
+		if err != nil {
+			return "", err
+		}
+		// No pin, or a pin to this very snapshot (gpt-6-sol: gpt-6-sol-20261101).
+		if pinned == undated || pinned == expanded {
+			return expanded, nil
+		}
+		model = pinned
 	}
-	undated := snapshotSuffix.ReplaceAllString(expanded, "")
-	pinned, err := r.expandModelAlias(undated)
-	if err != nil {
-		return "", err
-	}
-	if pinned != undated {
-		expanded = pinned
-	}
-	return expanded, nil
 }
 
 // Independence is the review-admission rule for one producer and one reviewer

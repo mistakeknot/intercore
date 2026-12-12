@@ -71,9 +71,18 @@ func TestRouteIndependenceRejectsInvalidUsage(t *testing.T) {
 		{"positional", []string{"--policy=" + policy, "--producer=gpt-6.3-astra", "--model=opus", "opus"}, 3},
 		{"no producer", []string{"--policy=" + policy, "--model=opus"}, 3},
 		{"policy changed", []string{"--policy=" + policy, "--policy-hash=0000", "--producer=gpt-6.3-astra", "--model=opus"}, 2},
+		// A well-formed digest of other bytes: a check of length alone passes it.
+		{"policy changed, valid digest", []string{"--policy=" + policy, "--policy-hash=" + fmt.Sprintf("%x", sha256.Sum256([]byte("other policy"))), "--producer=gpt-6.3-astra", "--model=opus"}, 2},
 		{"empty policy hash", []string{"--policy=" + policy, "--policy-hash=", "--producer=gpt-6.3-astra", "--model=opus"}, 3},
+		// An empty expansion must not fall through to discovery.
+		{"empty policy", []string{"--policy=", "--producer=gpt-6.3-astra", "--model=opus"}, 3},
+		{"bare policy", []string{"--policy", "--producer=gpt-6.3-astra", "--model=opus"}, 3},
+		{"missing explicit policy", []string{"--policy=" + filepath.Join(t.TempDir(), "absent.yaml"), "--producer=gpt-6.3-astra", "--model=opus"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// A usable policy in the environment must never stand in for the
+			// one the caller named.
+			t.Setenv("CLAVAIN_ROUTING_POLICY", policy)
 			code, got := runIndependence(t, tc.args...)
 			if code != tc.code || got != nil {
 				t.Fatalf("code=%d, want %d; output=%v", code, tc.code, got)

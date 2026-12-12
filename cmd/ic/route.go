@@ -65,12 +65,19 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 		return cmdRouteDispatch(ctx, args[1:])
 	case "identity":
 		f := cli.ParseFlags(args[1:])
+		if !routeFlagsValid("identity", f, "policy", "model") {
+			return exitMalformed
+		}
+		if len(f.Positionals) > 0 {
+			slog.Error("route identity: unexpected arguments (use --model=<id>)", "args", f.Positionals)
+			return exitMalformed
+		}
 		cfg, err := loadSelectedRoutingConfig(f.String("policy", ""))
 		if err != nil {
 			slog.Error("route identity", "error", err)
 			return 2
 		}
-		model, err := routing.NewResolver(cfg).CanonicalModelIdentity(cli.ParseFlags(args[1:]).String("model", ""))
+		model, err := routing.NewResolver(cfg).CanonicalModelIdentity(f.String("model", ""))
 		if err != nil {
 			slog.Error("route identity", "error", err)
 			return 1
@@ -114,8 +121,7 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 // so a typo can never fall back to the environment's policy.
 func cmdRouteIndependence(_ context.Context, args []string) int {
 	f := cli.ParseFlags(args)
-	if bad := f.Unknown("policy", "policy-hash", "producer", "model"); len(bad) > 0 {
-		slog.Error("route independence: unknown flags", "flags", bad)
+	if !routeFlagsValid("independence", f, "policy", "policy-hash", "producer", "model") {
 		return exitMalformed
 	}
 	if len(f.Positionals) > 0 {
@@ -157,6 +163,24 @@ func cmdRouteIndependence(_ context.Context, args []string) int {
 		return exitConstraintViolation
 	}
 	return 0
+}
+
+// routeFlagsValid refuses, before any policy is chosen, a flag the subcommand
+// does not take and a --policy given with no value. Either would otherwise
+// fall back silently: a misspelt --policy or an empty expansion of one to the
+// environment's policy, a misspelt --effort-override to the default effort
+// (GPT-6.3 Astra review of intercore #75 at e9bee86a). Global flags such as
+// --json never reach a subcommand.
+func routeFlagsValid(cmd string, f *cli.Flags, allowed ...string) bool {
+	if bad := f.Unknown(allowed...); len(bad) > 0 {
+		slog.Error("route "+cmd+": unknown flags", "flags", bad)
+		return false
+	}
+	if f.Has("policy") && f.String("policy", "") == "" {
+		slog.Error("route " + cmd + ": --policy needs a value (use --policy=<path>)")
+		return false
+	}
+	return true
 }
 
 // Exit codes for `ic route decide` — the spec's typed failures (§3, Q-3.2).
@@ -585,11 +609,23 @@ func cmdRouteBatch(ctx context.Context, args []string) int {
 
 func cmdRouteDispatch(ctx context.Context, args []string) int {
 	f := cli.ParseFlags(args)
+	// validator-relationship is accepted and unused here: Clavain passes it
+	// when it re-resolves an experiment route.
+	if !routeFlagsValid("dispatch", f, "tier", "role", "type", "phase", "policy", "context-file",
+		"producer-identity", "policy-profile", "effort-override", "calibration", "validator-relationship") {
+		return exitMalformed
+	}
 	tier := f.String("tier", "")
 	role := f.String("role", "")
 	subagentType := f.String("type", "")
 	currentPhase := f.String("phase", "")
-	if tier == "" && subagentType == "" && len(f.Positionals) > 0 {
+	// The only positional is the legacy tier (`ic route dispatch <tier>`), and
+	// only when no flag names what to resolve.
+	if len(f.Positionals) > 0 {
+		if role != "" || subagentType != "" || f.Has("tier") || len(f.Positionals) > 1 {
+			slog.Error("route dispatch: unexpected arguments (use --flag=value)", "args", f.Positionals)
+			return exitMalformed
+		}
 		tier = f.Positionals[0]
 	}
 	if f.Has("effort-override") && (role == "" || f.String("effort-override", "") == "") {

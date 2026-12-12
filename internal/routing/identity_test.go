@@ -711,3 +711,92 @@ func TestReviewerIndependenceMatchesRoleResolution(t *testing.T) {
 		}
 	}
 }
+
+// chainedAliasConfig pins the undated gpt-6-astra to a dated 6.2 Astra, whose
+// undated name is itself aliased to Sol: two hops, each through a snapshot
+// pin. Resolving it a fixed number of times named one model two ways, so the
+// producer could review its own work (GPT-6.3 Astra review of e9bee86a, P1).
+func chainedAliasConfig() *Config {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-astra"] = "gpt-6.2-astra-20261101"
+	cfg.Dispatch.ModelAliases["gpt-6.2-astra"] = "gpt-6.2-sol"
+	cfg.Dispatch.Roles = map[string]string{"validation": "seat"}
+	cfg.Dispatch.Tiers = map[string]DispatchProfile{
+		"seat":   {Backend: "codex", Model: "gpt-6-astra-20261001", ReasoningEffort: "high", Fallbacks: []string{"sonnet"}},
+		"sonnet": {Backend: "claude", Model: "claude-sonnet-5", ReasoningEffort: "high"},
+	}
+	return cfg
+}
+
+// Both admission paths refuse a model as its own reviewer however many alias
+// hops lie between its spelling and the model actually launched.
+func TestChainedAliasesCannotAdmitSelfReview(t *testing.T) {
+	r := NewResolver(chainedAliasConfig())
+	for _, producer := range []string{"gpt-6-astra-20261001", "gpt-6-astra", "gpt-6.2-astra-20261101", "gpt-6.2-sol"} {
+		t.Run(producer, func(t *testing.T) {
+			got, err := r.ReviewerIndependence(producer, "gpt-6-astra-20261001")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Independent || got.Reason != "producer_model_conflict" {
+				t.Fatalf("got %+v, want producer_model_conflict", got)
+			}
+			if got.LaunchModel != "gpt-6.2-sol" || got.ModelIdentity != "gpt-6.2-sol" || got.ProducerIdentity != "gpt-6.2-sol" {
+				t.Fatalf("got %+v, want every identity and the launch model to be gpt-6.2-sol", got)
+			}
+			resolved, err := r.ResolveDispatchRoleForProducer("validation", producer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, eligible := candidateByRef(resolved, "seat"); eligible {
+				t.Fatalf("role resolution admitted the producer's own model: %+v", resolved)
+			}
+			if resolved.ProfileRef != "sonnet" || resolved.FallbackReason != "producer_model_conflict" {
+				t.Fatalf("got primary %q (%q), want sonnet after producer_model_conflict", resolved.ProfileRef, resolved.FallbackReason)
+			}
+		})
+	}
+}
+
+// Resolution reaches a fixed point: the identity of what is launched is the
+// identity that was judged, and resolving either again changes nothing.
+func TestAliasResolutionIsStable(t *testing.T) {
+	r := NewResolver(chainedAliasConfig())
+	for _, model := range []string{"gpt-6-astra-20261001", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-astra-20261101", "gpt-6.2-sol", "codex:gpt-6-astra", "opus", "gpt-6-sol-20261101"} {
+		identity, err := r.CanonicalModelIdentity(model)
+		if err != nil {
+			t.Fatalf("%s: %v", model, err)
+		}
+		launch, err := r.launchModel(model)
+		if err != nil {
+			t.Fatalf("%s: %v", model, err)
+		}
+		again, err := r.CanonicalModelIdentity(launch)
+		if err != nil || again != identity {
+			t.Errorf("%s: judged %q but launches %q, judged %q (%v)", model, identity, launch, again, err)
+		}
+		if twice, err := r.CanonicalModelIdentity(identity); err != nil || twice != identity {
+			t.Errorf("%s: identity %q canonicalizes again to %q (%v)", model, identity, twice, err)
+		}
+		if relaunch, err := r.launchModel(launch); err != nil || relaunch != launch {
+			t.Errorf("%s: launch model %q resolves again to %q (%v)", model, launch, relaunch, err)
+		}
+	}
+}
+
+// A cycle that passes through a snapshot pin fails closed on every path.
+func TestAliasCycleThroughSnapshotFailsClosed(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gpt-6-astra"] = "gpt-6.1-astra-20260101"
+	cfg.Dispatch.ModelAliases["gpt-6.1-astra"] = "gpt-6-astra-20260101"
+	r := NewResolver(cfg)
+	if got, err := r.CanonicalModelIdentity("gpt-6-astra"); err == nil {
+		t.Errorf("identity: got %q, want an error", got)
+	}
+	if got, err := r.launchModel("gpt-6-astra"); err == nil {
+		t.Errorf("launch: got %q, want an error", got)
+	}
+	if got, err := r.ReviewerIndependence("claude-opus-5", "gpt-6-astra"); err == nil {
+		t.Errorf("independence: got %+v, want an error", got)
+	}
+}
