@@ -25,6 +25,7 @@ func renderEffortTable() string {
 	}
 	probes := []struct{ backend, identity string }{
 		{"codex", "gpt-6-astra"}, {"codex", "gpt-6-sol"}, {"codex", "gpt-6.1-sol"}, {"codex", "gpt-6.1-astra"}, {"codex", "gpt-6.2-sol"}, {"codex", "gpt-6.2-astra"},
+		{"codex", "gpt-6.3-sol"}, {"codex", "gpt-6.3-astra"}, {"codex", "gpt-6.3-astra-pro"},
 		{"codex", "gpt-6"}, {"codex", "gpt-6."}, {"codex", "gpt-5.6-sol"}, {"codex", "claude-opus-5-5"},
 		{"claude", "claude-opus-5-5"}, {"claude", "claude-sonnet-5-5"}, {"claude", "claude-haiku-5-5"},
 		{"claude", "claude-fable-5-1"}, {"claude", "gpt-6-astra"},
@@ -59,6 +60,9 @@ func renderFloorApplication() string {
 		{Backend: "codex", ModelIdentity: "gpt-6-astra", ReasoningEffort: "low"},
 		{Backend: "codex", ModelIdentity: "gpt-6.1-sol", ReasoningEffort: "medium"},
 		{Backend: "codex", ModelIdentity: "gpt-6.1-sol", ReasoningEffort: "xhigh"},
+		{Backend: "codex", ModelIdentity: "gpt-6.3-astra", ReasoningEffort: "low"},
+		{Backend: "codex", ModelIdentity: "gpt-6.3-astra", ReasoningEffort: "persistent"},
+		{Backend: "codex", ModelIdentity: "gpt-6.3-sol", ReasoningEffort: "persistent"},
 		{Backend: "claude", ModelIdentity: "claude-opus-5-5", ReasoningEffort: "medium"},
 		{Backend: "claude", ModelIdentity: "claude-sonnet-5-5", ReasoningEffort: "high"},
 		{Backend: "claude", ModelIdentity: "claude-sonnet-5-5", ReasoningEffort: "low"},
