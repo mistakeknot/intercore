@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/mistakeknot/intercore/internal/runtrack"
@@ -142,6 +143,46 @@ var gateRules = map[[2]string][]gateRule{
 	{PhaseReflect, PhaseDone}: {
 		{check: CheckArtifactExists, phase: PhaseReflect},
 	},
+}
+
+// upstreamBlockers preserves the oldest run per project. CreatePortfolio
+// timestamps all children together, so a tie cannot be resolved by SQL row
+// order. Every earliest sibling must clear the check on its own phase chain.
+func upstreamBlockers(upstreams []string, siblings []*Run, target string) (int, []string) {
+	earliest := make(map[string][]*Run)
+	for _, s := range siblings {
+		group := earliest[s.ProjectDir]
+		switch {
+		case len(group) == 0 || s.CreatedAt < group[0].CreatedAt:
+			earliest[s.ProjectDir] = []*Run{s}
+		case s.CreatedAt == group[0].CreatedAt:
+			earliest[s.ProjectDir] = append(group, s)
+		}
+	}
+
+	projects := slices.Sorted(slices.Values(upstreams))
+	var count int
+	var details []string
+	for _, project := range slices.Compact(projects) {
+		var phases []string
+		for _, s := range earliest[project] {
+			if IsTerminalStatus(s.Status) {
+				continue
+			}
+			chain := ResolveChain(s)
+			if idx := ChainPhaseIndex(chain, target); idx >= 0 && ChainPhaseIndex(chain, s.Phase) < idx {
+				phases = append(phases, s.Phase)
+			}
+		}
+		if len(phases) > 0 {
+			count++
+			slices.Sort(phases)
+			for _, phase := range slices.Compact(phases) {
+				details = append(details, fmt.Sprintf("%s at %s", project, phase))
+			}
+		}
+	}
+	return count, details
 }
 
 // evaluateGate checks whether a phase transition should be allowed.
@@ -432,36 +473,9 @@ func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string
 			if qerr != nil {
 				return "", "", "", nil, fmt.Errorf("gate check: get siblings: %w", qerr)
 			}
-			siblingByProject := make(map[string]*Run)
-			for _, s := range siblings {
-				if _, exists := siblingByProject[s.ProjectDir]; !exists {
-					siblingByProject[s.ProjectDir] = s
-				}
-			}
-			behind := 0
-			var behindDetails []string
-			for _, upstream := range upstreams {
-				upstreamRun, ok := siblingByProject[upstream]
-				if !ok {
-					continue // upstream project has no child run — not blocking
-				}
-				if upstreamRun.Status == StatusCompleted || upstreamRun.Status == StatusCancelled || upstreamRun.Status == StatusFailed {
-					continue // terminal upstreams don't block
-				}
-				upstreamChain := ResolveChain(upstreamRun)
-				targetIdx := ChainPhaseIndex(upstreamChain, rule.phase)
-				if targetIdx < 0 {
-					continue // upstream chain doesn't have this phase
-				}
-				upstreamIdx := ChainPhaseIndex(upstreamChain, upstreamRun.Phase)
-				if upstreamIdx < targetIdx {
-					behind++
-					behindDetails = append(behindDetails, fmt.Sprintf("%s at %s", upstream, upstreamRun.Phase))
-				}
-			}
-			count := behind
+			count, behindDetails := upstreamBlockers(upstreams, siblings, rule.phase)
 			cond.Count = &count
-			if behind == 0 {
+			if count == 0 {
 				cond.Result = GatePass
 			} else {
 				cond.Result = GateFail
