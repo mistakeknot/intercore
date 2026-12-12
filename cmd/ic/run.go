@@ -16,7 +16,7 @@ import (
 
 func cmdRun(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		slog.Error("run: missing subcommand", "expected", "create, status, advance, skip, rollback, phase, list, events, cancel, set, current, agent, artifact, action, tokens, budget, replay")
+		slog.Error("run: missing subcommand", "expected", "create, status, handoff, advance, skip, rollback, phase, list, events, cancel, set, current, agent, artifact, action, tokens, budget, replay")
 		return 3
 	}
 
@@ -25,6 +25,8 @@ func cmdRun(ctx context.Context, args []string) int {
 		return cmdRunCreate(ctx, args[1:])
 	case "status":
 		return cmdRunStatus(ctx, args[1:])
+	case "handoff":
+		return cmdRunHandoff(ctx, args[1:])
 	case "advance":
 		return cmdRunAdvance(ctx, args[1:])
 	case "skip":

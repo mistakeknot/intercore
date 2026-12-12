@@ -239,6 +239,8 @@ Commands:
   run create --project=<dir> --goal=<text> [--metadata=JSON] [opts]  Create a run
   run create --projects=<p1>,<p2> --goal=<text>    Create portfolio run
   run status <id>               Show run details
+  ic --db=<path> run handoff <id> --policy=<file> [--expect=<sha256>] [--open-gate=<slug> ...]
+                                Compare run evidence without granting authority (JSON)
   run advance <id> [--priority=N]  Advance to next phase
   run phase <id>                Print current phase
   run current [--project=<dir>]  Print active run ID for project

@@ -144,39 +144,11 @@ var gateRules = map[[2]string][]gateRule{
 	},
 }
 
-// evaluateGate checks whether a phase transition should be allowed.
-// Returns gate result, tier, source, structured evidence, and any error.
-func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string, rt RuntrackQuerier, vq VerdictQuerier, pq PortfolioQuerier, dq DepQuerier, bq BudgetQuerier) (result, tier, source string, evidence *GateEvidence, err error) {
-	runtimeConfig, runtimeMetadataErr := RuntimeEvidenceForRun(run)
-	terminalTransition := to == PhaseDone && ChainIsTerminal(ResolveChain(run), to)
-	// Malformed close-gate metadata is itself a hard terminal failure. Treating
-	// the parse error as "not required" would let priority/disable bypasses run
-	// before the structured runtime condition is injected.
-	runtimeTerminal := terminalTransition && (runtimeConfig.Required || runtimeMetadataErr != nil)
-
-	if cfg.DisableAll && !runtimeTerminal {
-		slog.Warn("gate bypass: --disable-gates used", "run_id", run.ID, "from", from, "to", to)
-		return GateNone, TierNone, "default", nil, nil
-	}
-
-	// Determine tier from priority
-	switch {
-	case cfg.Priority <= 1:
-		tier = TierHard
-	case cfg.Priority <= 3:
-		tier = TierSoft
-	default:
-		if !runtimeTerminal {
-			slog.Warn("gate bypass: priority >= 4 disables all gate checks", "run_id", run.ID, "priority", cfg.Priority, "from", from, "to", to)
-			return GateNone, TierNone, "default", nil, nil
-		}
-		tier = TierHard
-	}
-
+// transitionRules is shared by evaluation and inspection. Never append to a
+// shared backing array when injecting per-run checks.
+func transitionRules(run *Run, cfg GateConfig, from, to string, runtimeTerminal bool) (rules []gateRule, source string, usingDefaults bool) {
 	// Look up rules for this transition.
 	// Precedence: per-run stored rules > agency spec rules > hardcoded defaults.
-	var rules []gateRule
-	usingDefaults := false
 	key := from + "→" + to
 	if run.GateRules != nil {
 		source = "per-run"
@@ -193,7 +165,7 @@ func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string
 	} else if hr, ok := gateRules[[2]string{from, to}]; ok {
 		source = "default"
 		usingDefaults = true
-		rules = hr
+		rules = hr[:len(hr):len(hr)]
 	} else {
 		source = "default"
 		usingDefaults = true
@@ -229,6 +201,55 @@ func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string
 		if source == "" || cfg.Priority >= 4 {
 			source = "required"
 		}
+	}
+	return rules, source, usingDefaults
+}
+
+// DeclaredRules lists stored and built-in obligations, including injected
+// checks. Caller-supplied specs, priorities and calibration are not persisted.
+// No condition is evaluated and no bypass is applied here.
+func DeclaredRules(run *Run, from, to string) ([]GateRuleInfo, string) {
+	config, err := RuntimeEvidenceForRun(run)
+	required := to == PhaseDone && ChainIsTerminal(ResolveChain(run), to) && (config.Required || err != nil)
+	rules, source, _ := transitionRules(run, GateConfig{}, from, to, required)
+	out := make([]GateRuleInfo, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, GateRuleInfo{Check: r.check, Phase: r.phase, Tier: r.tier})
+	}
+	return out, source
+}
+
+// evaluateGate checks whether a phase transition should be allowed.
+// Returns gate result, tier, source, structured evidence, and any error.
+func evaluateGate(ctx context.Context, run *Run, cfg GateConfig, from, to string, rt RuntrackQuerier, vq VerdictQuerier, pq PortfolioQuerier, dq DepQuerier, bq BudgetQuerier) (result, tier, source string, evidence *GateEvidence, err error) {
+	runtimeConfig, runtimeMetadataErr := RuntimeEvidenceForRun(run)
+	terminalTransition := to == PhaseDone && ChainIsTerminal(ResolveChain(run), to)
+	// Malformed close-gate metadata is itself a hard terminal failure. Treating
+	// the parse error as "not required" would let priority/disable bypasses run
+	// before the structured runtime condition is injected.
+	runtimeTerminal := terminalTransition && (runtimeConfig.Required || runtimeMetadataErr != nil)
+
+	if cfg.DisableAll && !runtimeTerminal {
+		slog.Warn("gate bypass: --disable-gates used", "run_id", run.ID, "from", from, "to", to)
+		return GateNone, TierNone, "default", nil, nil
+	}
+
+	// Determine tier from priority
+	switch {
+	case cfg.Priority <= 1:
+		tier = TierHard
+	case cfg.Priority <= 3:
+		tier = TierSoft
+	default:
+		if !runtimeTerminal {
+			slog.Warn("gate bypass: priority >= 4 disables all gate checks", "run_id", run.ID, "priority", cfg.Priority, "from", from, "to", to)
+			return GateNone, TierNone, "default", nil, nil
+		}
+		tier = TierHard
+	}
+
+	rules, source, usingDefaults := transitionRules(run, cfg, from, to, runtimeTerminal)
+	if runtimeTerminal {
 		tier = TierHard
 	}
 
