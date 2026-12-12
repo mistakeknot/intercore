@@ -634,3 +634,39 @@ func TestFamiliesConflict(t *testing.T) {
 		}
 	}
 }
+
+// mk-5qvgh round 2: callers that launch a reviewer without resolving the role
+// here ask ReviewerIndependence. It must agree with role resolution.
+func TestReviewerIndependenceMatchesRoleResolution(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.ModelAliases["gemini"] = "gemini-4-neon"
+	r := NewResolver(cfg)
+	for _, tc := range []struct {
+		producer, model, reason string
+	}{
+		{"gpt-6.3-astra", "gpt-6.2-astra", "producer_family_conflict"},
+		{"gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "producer_model_conflict"},
+		{"openai/gpt-6.3-astra", "codex:gpt-6.3-astra", "producer_model_conflict"},
+		{"gpt-6.3-astra", "gpt-6-sol", ""},
+		{"gpt-5.6", "gpt-6-sol", "producer_family_conflict"},
+		{"claude-opus-5", "opus", "producer_model_conflict"}, {"claude-opus-5-5", "opus", "producer_family_conflict"},
+		{"claude-opus-5-5", "claude-opus-5", "producer_family_conflict"},
+		{"claude-3-5-sonnet-20241022", "claude-sonnet-5", "producer_family_conflict"},
+		{"claude-opus-5-5", "gpt-6.2-astra", ""},
+		{"gemini-4-neon", "gemini-4-flare", "producer_lab_conflict"},
+		{"kimi/kimi-code/k3", "kimi-code/k3", "producer_model_conflict"},
+	} {
+		got, err := r.ReviewerIndependence(tc.producer, tc.model)
+		if err != nil {
+			t.Fatalf("%s reviewed by %s: %v", tc.producer, tc.model, err)
+		}
+		if got.Reason != tc.reason || got.Independent != (tc.reason == "") {
+			t.Errorf("%s reviewed by %s: got %+v, want reason %q", tc.producer, tc.model, got, tc.reason)
+		}
+	}
+	for _, tc := range [][2]string{{"gpt-6.3-astra.latest", "gpt-6-sol"}, {"gpt-6.3-astra", "claude-opus-5-5/latest"}, {"", "gpt-6-sol"}} {
+		if got, err := r.ReviewerIndependence(tc[0], tc[1]); err == nil {
+			t.Errorf("%q reviewed by %q: got %+v, want an error", tc[0], tc[1], got)
+		}
+	}
+}

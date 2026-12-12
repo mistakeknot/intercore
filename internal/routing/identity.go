@@ -141,32 +141,14 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		if candidate.Profile.Role == "" {
 			candidate.Profile.Role = role
 		}
-		if producer != "" && identity == resolved.ProducerModel {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_model_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_model_conflict"
+		if producer != "" {
+			if reason := conflictReason(identity, resolved.ProducerModel); reason != "" {
+				resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, reason})
+				if i == 0 {
+					resolved.FallbackReason = reason
+				}
+				continue
 			}
-			continue
-		}
-		// mk-5qvgh: another version of the producer's own model is not an
-		// independent reviewer either (gpt-6.2-astra on gpt-6.3-astra work).
-		// The exact match above keeps its own reason so older receipts read alike.
-		if producer != "" && familiesConflict(modelFamily(identity), modelFamily(resolved.ProducerModel)) {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_family_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_family_conflict"
-			}
-			continue
-		}
-		// A Gemini producer is never reviewed by any Google seat, not only the
-		// same model: the Gemini line is one lab's output, and the review tool
-		// treats lab independence as the point for it.
-		if producer != "" && modelLab(resolved.ProducerModel) == "google" && modelLab(identity) == "google" {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_lab_conflict"
-			}
-			continue
 		}
 		eligible = append(eligible, candidate)
 	}
@@ -192,6 +174,70 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		resolved.ValidatorRelationship = "different-model"
 	}
 	return resolved, nil
+}
+
+// conflictReason says why a reviewer identity is not independent of a producer
+// identity, or "" when it is. Both are canonical. Order matters only for the
+// recorded reason: the exact model keeps producer_model_conflict so older
+// receipts read alike.
+//   - producer_model_conflict: the same model.
+//   - producer_family_conflict (mk-5qvgh): another version of the producer's
+//     own line (gpt-6.2-astra on gpt-6.3-astra work).
+//   - producer_lab_conflict: a Gemini producer is never reviewed by any Google
+//     seat, since the review tool treats lab independence as the point for it.
+func conflictReason(identity, producer string) string {
+	switch {
+	case identity == producer:
+		return "producer_model_conflict"
+	case familiesConflict(modelFamily(identity), modelFamily(producer)):
+		return "producer_family_conflict"
+	case modelLab(producer) == "google" && modelLab(identity) == "google":
+		return "producer_lab_conflict"
+	}
+	return ""
+}
+
+// candidateIdentity canonicalizes a seat's model exactly as role resolution
+// does: an alias on the undated name pins every dated spelling of it.
+func (r *Resolver) candidateIdentity(model string) (string, error) {
+	expanded, err := r.expandModelAlias(model)
+	if err != nil {
+		return "", err
+	}
+	undated := snapshotSuffix.ReplaceAllString(expanded, "")
+	pinned, err := r.expandModelAlias(undated)
+	if err != nil {
+		return "", err
+	}
+	if pinned != undated {
+		expanded = pinned
+	}
+	return r.CanonicalModelIdentity(expanded)
+}
+
+// Independence is the review-admission rule for one producer and one reviewer
+// model, for callers that launch a model without resolving a role here (a
+// replayed resolved route, a spawned review seat). It applies the same rules
+// as ResolveDispatchRoleForProducer. Reason is "" when the model is
+// independent; an identity that cannot be canonicalized is an error.
+type Independence struct {
+	ProducerIdentity string `json:"producer_identity"`
+	ModelIdentity    string `json:"model_identity"`
+	Independent      bool   `json:"independent"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+func (r *Resolver) ReviewerIndependence(producer, model string) (Independence, error) {
+	producerID, err := r.CanonicalModelIdentity(producer)
+	if err != nil {
+		return Independence{}, fmt.Errorf("producer: %w", err)
+	}
+	modelID, err := r.candidateIdentity(model)
+	if err != nil {
+		return Independence{}, fmt.Errorf("model: %w", err)
+	}
+	reason := conflictReason(modelID, producerID)
+	return Independence{ProducerIdentity: producerID, ModelIdentity: modelID, Independent: reason == "", Reason: reason}, nil
 }
 
 // CandidateReorder records a policy reordering of eligible profiles by reference.

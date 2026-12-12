@@ -35,6 +35,7 @@ Subcommands:
   dispatch --tier=<name>                            Resolve a dispatch tier to model
   dispatch --role=<name> [--policy=<path>] [--context-file=<json>] [--effort-override=<level>] [--policy-profile=<name>] [--producer-identity=<id>] [--calibration=<path>] --json  Resolve independent role profiles
   identity --model=<id>                            Canonical model identity for review separation
+  independence --producer=<id> --model=<id>        Whether a reviewer model is independent of a producer (exit 0 yes, 4 no)
   dispatch --type=<name> [--phase=<p>]             Resolve subagent type to model
   table   [--phase=<p>]                             Show full routing table
   record  --agent=<a> --model=<m> --rule=<r> ...    Record a routing decision
@@ -78,6 +79,38 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"model_identity": model, "family": routing.ModelFamily(model)})
 		} else {
 			fmt.Println(model)
+		}
+		return 0
+	case "independence":
+		// mk-5qvgh: a caller that launches a reviewer without resolving the role
+		// here (a replayed resolved route, a spawned review seat) asks this. An
+		// older ic has no such command and fails, so the call also proves the
+		// resolver applies family exclusion.
+		f := cli.ParseFlags(args[1:])
+		cfg, err := loadSelectedRoutingConfig(f.String("policy", ""))
+		if err != nil {
+			slog.Error("route independence", "error", err)
+			return 2
+		}
+		producer, model := f.String("producer", ""), f.String("model", "")
+		if producer == "" || model == "" {
+			slog.Error("route independence: --producer and --model are required")
+			return 3
+		}
+		got, err := routing.NewResolver(cfg).ReviewerIndependence(producer, model)
+		if err != nil {
+			slog.Error("route independence", "error", err)
+			return 1
+		}
+		if flagJSON {
+			_ = json.NewEncoder(os.Stdout).Encode(got)
+		} else if got.Independent {
+			fmt.Println("independent")
+		} else {
+			fmt.Println(got.Reason)
+		}
+		if !got.Independent {
+			return exitConstraintViolation
 		}
 		return 0
 	case "table":
