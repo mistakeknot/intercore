@@ -151,7 +151,7 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		// mk-5qvgh: another version of the producer's own model is not an
 		// independent reviewer either (gpt-6.2-astra on gpt-6.3-astra work).
 		// The exact match above keeps its own reason so older receipts read alike.
-		if producer != "" && modelFamily(identity) != "" && modelFamily(identity) == modelFamily(resolved.ProducerModel) {
+		if producer != "" && familiesConflict(modelFamily(identity), modelFamily(resolved.ProducerModel)) {
 			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_family_conflict"})
 			if i == 0 {
 				resolved.FallbackReason = "producer_family_conflict"
@@ -202,11 +202,12 @@ type CandidateReorder struct {
 
 // identityGrammar is the one spelling a canonical identity may have once
 // providers, context tags, aliases and dated snapshots are removed: lowercase
-// name tokens joined by dots and dashes, with at most one vendor path segment
-// (kimi-code/k3). Anything else, such as gpt-6.3-astra@20261211 or
-// gpt-6.3-astra:latest, fails closed: modelFamily could not parse it, so it
-// would differ from every seat and slip past both producer-conflict checks.
-var identityGrammar = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?:/[a-z0-9][a-z0-9.-]*)?$`)
+// name tokens joined by single dots and dashes, never ending in one. Only Kimi
+// Code's documented IDs carry a path segment (kimi-code/k3). Anything else,
+// such as gpt-6.3-astra@20261211, gpt-6.3-astra:latest, claude-opus-5-5/latest
+// or gpt-6.3-astra-/current, fails closed: it would name a model no seat
+// names, and a decoration must never make a model look independent of itself.
+var identityGrammar = regexp.MustCompile(`^(?:kimi-code/)?[a-z0-9]+(?:[.-][a-z0-9]+)*$`)
 
 var (
 	gptFamily    = regexp.MustCompile(`^gpt-\d+(?:\.\d+)*-([a-z]+)(?:-|$)`)
@@ -243,6 +244,25 @@ func modelFamily(identity string) string {
 		return "moonshot/kimi"
 	}
 	return ""
+}
+
+// familiesConflict reports whether a reviewer of family a could be the same
+// model line as a producer of family b. A bare GPT version (gpt-5.6, family
+// openai/gpt) names no line: Clavain treats gpt-5.6 as gpt-5.6-sol, and the
+// next bare name could be any line, so it conflicts with every OpenAI family.
+// Over-matching only removes reviewers, never admits one.
+func familiesConflict(a, b string) bool {
+	switch {
+	case a == "" || b == "":
+		return false
+	case a == b:
+		return true
+	case a == "openai/gpt":
+		return strings.HasPrefix(b, "openai/")
+	case b == "openai/gpt":
+		return strings.HasPrefix(a, "openai/")
+	}
+	return false
 }
 
 // ModelFamily is modelFamily for callers outside the package.

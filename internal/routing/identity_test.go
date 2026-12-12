@@ -553,7 +553,10 @@ func TestCanonicalIdentityRejectsUnknownDecorations(t *testing.T) {
 	// The second group passes the character grammar but names no family, so it
 	// would still differ from every seat (gpt-6.3-astra re-review, 2026-12-11).
 	for _, bad := range []string{"gpt-6.3-astra@20261211", "gpt-6.3-astra:latest", "gpt-6.3-astra latest", "claude-opus-5-5#1",
-		"gpt-6.3-astra.latest", "gpt-6.3-astra.20261211", "gpt-6.3-astra/current", "gpt-6.3-astra/20261211", "gpt-", "claude-opus"} {
+		"gpt-6.3-astra.latest", "gpt-6.3-astra.20261211", "gpt-6.3-astra/current", "gpt-6.3-astra/20261211", "gpt-", "claude-opus",
+		// Round 2 (2026-12-12): a path segment outside kimi-code/, and a token
+		// that ends in a separator, still passed the character grammar.
+		"claude-opus-5-5/latest", "gpt-6.3-astra-/current", "gpt-6.3-astra-", "gpt-6.3--astra", "kimi-code/k3/latest"} {
 		if got, err := r.CanonicalModelIdentity(bad); err == nil {
 			t.Errorf("CanonicalModelIdentity(%q) = %q, want an error", bad, got)
 		}
@@ -583,5 +586,51 @@ func TestLegacyClaudeSpellingIsSameFamily(t *testing.T) {
 	}
 	if slices.Contains(refsOf(got), "sonnet55") {
 		t.Fatalf("order %v: a Sonnet seat may not review Sonnet work under the older spelling", refsOf(got))
+	}
+}
+
+// mk-5qvgh round 2: a bare GPT version (gpt-5.6) names no line. Clavain treats
+// gpt-5.6 as gpt-5.6-sol, so a Sol seat must not review it, and no other OpenAI
+// line may either; a different lab still can.
+func TestBareGPTProducerConflictsWithEveryOpenAILine(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"sol", "astra62", "kimi"}}
+	cfg.Dispatch.Tiers["astra62"] = DispatchProfile{Backend: "codex", Model: "gpt-6.2-astra", ReasoningEffort: "high"}
+	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-5.6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := refsOf(got)
+	if slices.Contains(refs, "sol") || slices.Contains(refs, "astra62") || !slices.Contains(refs, "opus") {
+		t.Fatalf("order %v: no OpenAI line may review a bare GPT producer; another lab may", refs)
+	}
+	for _, ref := range []string{"sol", "astra62"} {
+		found := false
+		for _, e := range got.Excluded {
+			found = found || (e.ProfileRef == ref && e.Reason == "producer_family_conflict")
+		}
+		if !found {
+			t.Fatalf("%s lost its producer_family_conflict evidence: %#v", ref, got.Excluded)
+		}
+	}
+	// A named line still keeps the other OpenAI lines eligible.
+	got, err = NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "gpt-5.6-sol")
+	if err != nil || !slices.Contains(refsOf(got), "astra62") || slices.Contains(refsOf(got), "sol") {
+		t.Fatalf("gpt-5.6-sol producer: order %v err %v", refsOf(got), err)
+	}
+}
+
+func TestFamiliesConflict(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"openai/astra", "openai/astra", true}, {"openai/astra", "openai/sol", false},
+		{"openai/gpt", "openai/sol", true}, {"openai/sol", "openai/gpt", true}, {"openai/gpt", "openai/oss", true},
+		{"openai/gpt", "anthropic/opus", false}, {"", "", false}, {"", "openai/gpt", false},
+	} {
+		if got := familiesConflict(tc.a, tc.b); got != tc.want {
+			t.Errorf("familiesConflict(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
