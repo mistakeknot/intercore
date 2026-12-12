@@ -31,6 +31,8 @@ func TestUpstreamTieAcrossQueryPlans(t *testing.T) {
 	cfg := GateConfig{Priority: 0}
 	var evidence string
 	for _, order := range []string{"ASC", "DESC"} {
+		// Check the actual row order below so a change in SQLite's index
+		// selection cannot silently turn this into two identical probes.
 		exec("CREATE INDEX fixture_order ON runs(parent_run_id, created_at, id " + order + ")")
 		siblings, err := store.GetChildren(ctx, parent)
 		if err != nil {
@@ -116,15 +118,20 @@ func TestUpstreamTierAndBypass(t *testing.T) {
 	}
 	for _, cfg := range []GateConfig{{Priority: 4}, {DisableAll: true}} {
 		down := &Run{ProjectDir: "down", ParentRunID: &parent, GateRules: map[string][]SpecGateRule{}}
+		// Only a required runtime check can block this otherwise clear gate.
+		clear := upstreamFixture{}
 		check := func(want, wantTier string) {
 			t.Helper()
-			result, tier, _, _, err := evaluateGate(context.Background(), down, cfg, PhaseReflect, PhaseDone, nil, nil, f, f, nil)
+			result, tier, _, _, err := evaluateGate(context.Background(), down, cfg, PhaseReflect, PhaseDone, nil, nil, clear, clear, nil)
 			if err != nil || result != want || tier != wantTier {
 				t.Fatalf("bypass %+v result=%s tier=%s err=%v", cfg, result, tier, err)
 			}
 		}
 		check(GateNone, TierNone)
-		malformed := "{"
+		optional := `{"close_gate":{"requirements":[]}}`
+		down.Metadata = &optional
+		check(GateNone, TierNone)
+		malformed := `{"close_gate":{"requirements":"invalid"}}`
 		down.Metadata = &malformed
 		check(GateFail, TierHard)
 	}
