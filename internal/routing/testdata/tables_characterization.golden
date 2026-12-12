@@ -1,11 +1,12 @@
 effort levels: low,medium,high,xhigh
-backend effort orders (7):
+backend effort orders (8):
   claude/claude-opus-* => medium,high
   claude/claude-sonnet-* => medium,high
   codex/gpt-6-* => low,medium,high,xhigh
   codex/gpt-6.1-* => low,medium,high,xhigh
   codex/gpt-6.2-* => low,medium,high,xhigh
   codex/gpt-6.3-* => low,medium,high,xhigh
+  codex/gpt-6.3-astra => low,medium,high,xhigh,persistent
   kimi/kimi-code/k3 => high
 effort order selection:
   backend="codex" identity="gpt-6-astra" => ok=true order=low,medium,high,xhigh
@@ -14,6 +15,9 @@ effort order selection:
   backend="codex" identity="gpt-6.1-astra" => ok=true order=low,medium,high,xhigh
   backend="codex" identity="gpt-6.2-sol" => ok=true order=low,medium,high,xhigh
   backend="codex" identity="gpt-6.2-astra" => ok=true order=low,medium,high,xhigh
+  backend="codex" identity="gpt-6.3-sol" => ok=true order=low,medium,high,xhigh
+  backend="codex" identity="gpt-6.3-astra" => ok=true order=low,medium,high,xhigh,persistent
+  backend="codex" identity="gpt-6.3-astra-pro" => ok=true order=low,medium,high,xhigh
   backend="codex" identity="gpt-6" => ok=false order=
   backend="codex" identity="gpt-6." => ok=false order=
   backend="codex" identity="gpt-5.6-sol" => ok=false order=
@@ -78,6 +82,30 @@ codex/gpt-6.1-sol xhigh reasons=[capability-failure] => effort=xhigh raised=[] e
 codex/gpt-6.1-sol xhigh reasons=[foundational-invariants capability-failure] => effort=xhigh raised=[] err=<nil>
 codex/gpt-6.1-sol xhigh reasons=[capability-failure foundational-invariants foundational-invariants] => effort=xhigh raised=[] err=<nil>
 codex/gpt-6.1-sol xhigh reasons=[weird] => effort=xhigh raised=[] err=unsupported_adapter: codex/gpt-6.1-sol cannot enforce floor "ultra"
+codex/gpt-6.3-astra low reasons=[] => effort=low raised=[] err=<nil>
+codex/gpt-6.3-astra low reasons=[unresolved-success-criteria] => effort=low raised=[] err=<nil>
+codex/gpt-6.3-astra low reasons=[broad-consequences] => effort=medium raised=[broad-consequences] err=<nil>
+codex/gpt-6.3-astra low reasons=[foundational-invariants] => effort=high raised=[foundational-invariants] err=<nil>
+codex/gpt-6.3-astra low reasons=[capability-failure] => effort=xhigh raised=[capability-failure] err=<nil>
+codex/gpt-6.3-astra low reasons=[foundational-invariants capability-failure] => effort=xhigh raised=[capability-failure foundational-invariants] err=<nil>
+codex/gpt-6.3-astra low reasons=[capability-failure foundational-invariants foundational-invariants] => effort=xhigh raised=[capability-failure foundational-invariants] err=<nil>
+codex/gpt-6.3-astra low reasons=[weird] => effort=low raised=[] err=unsupported_adapter: codex/gpt-6.3-astra cannot enforce floor "ultra"
+codex/gpt-6.3-astra persistent reasons=[] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[unresolved-success-criteria] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[broad-consequences] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[foundational-invariants] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[capability-failure] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[foundational-invariants capability-failure] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[capability-failure foundational-invariants foundational-invariants] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-astra persistent reasons=[weird] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-astra cannot enforce floor "ultra"
+codex/gpt-6.3-sol persistent reasons=[] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-sol persistent reasons=[unresolved-success-criteria] => effort=persistent raised=[] err=<nil>
+codex/gpt-6.3-sol persistent reasons=[broad-consequences] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-sol effort "persistent"
+codex/gpt-6.3-sol persistent reasons=[foundational-invariants] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-sol effort "persistent"
+codex/gpt-6.3-sol persistent reasons=[capability-failure] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-sol effort "persistent"
+codex/gpt-6.3-sol persistent reasons=[foundational-invariants capability-failure] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-sol effort "persistent"
+codex/gpt-6.3-sol persistent reasons=[capability-failure foundational-invariants foundational-invariants] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-sol effort "persistent"
+codex/gpt-6.3-sol persistent reasons=[weird] => effort=persistent raised=[] err=unsupported_adapter: codex/gpt-6.3-sol effort "persistent"
 claude/claude-opus-5-5 medium reasons=[] => effort=medium raised=[] err=<nil>
 claude/claude-opus-5-5 medium reasons=[unresolved-success-criteria] => effort=medium raised=[] err=<nil>
 claude/claude-opus-5-5 medium reasons=[broad-consequences] => effort=medium raised=[] err=<nil>
