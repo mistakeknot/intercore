@@ -21,8 +21,8 @@ import (
 var schemaDDL string
 
 const (
-	currentSchemaVersion = 41
-	maxSchemaVersion     = 41
+	currentSchemaVersion = 42
+	maxSchemaVersion     = 42
 )
 
 var (
@@ -648,6 +648,9 @@ func (d *DB) Migrate(ctx context.Context) error {
 			return err
 		}
 	}
+
+	// v41 → v42: quota_resets is a new table + index only and arrives via the
+	// idempotent schema DDL below.
 
 	// Apply schema DDL
 	if _, err := tx.ExecContext(ctx, schemaDDL); err != nil {

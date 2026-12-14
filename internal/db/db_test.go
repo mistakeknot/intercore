@@ -1579,3 +1579,154 @@ func TestSchema039AddsGoals(t *testing.T) {
 		t.Fatalf("runs.goal_id present = %d, want 1", hasGoalID)
 	}
 }
+
+func TestMigrate_V41ToV42_QuotaResets(t *testing.T) {
+	setupV41 := func(t *testing.T) *DB {
+		t.Helper()
+		d, _ := tempDB(t)
+		ctx := context.Background()
+
+		if err := d.Migrate(ctx); err != nil {
+			t.Fatalf("Migrate baseline: %v", err)
+		}
+		if _, err := d.db.ExecContext(ctx, "DROP TABLE quota_resets"); err != nil {
+			t.Fatalf("drop quota_resets to simulate v41: %v", err)
+		}
+		if _, err := d.db.ExecContext(ctx,
+			"INSERT INTO state (key, scope_id, payload) VALUES ('keep-me', 'v41', '{\"ok\":true}')",
+		); err != nil {
+			t.Fatalf("seed v41 data: %v", err)
+		}
+		if _, err := d.db.ExecContext(ctx, "PRAGMA user_version = 41"); err != nil {
+			t.Fatalf("set user_version = 41: %v", err)
+		}
+		return d
+	}
+
+	verifyV42 := func(t *testing.T, d *DB) {
+		t.Helper()
+		ctx := context.Background()
+
+		v, err := d.SchemaVersion()
+		if err != nil {
+			t.Fatalf("SchemaVersion: %v", err)
+		}
+		if v != currentSchemaVersion {
+			t.Fatalf("SchemaVersion = %d, want %d", v, currentSchemaVersion)
+		}
+
+		// Existing v41 data preserved.
+		var payload string
+		if err := d.db.QueryRowContext(ctx,
+			"SELECT payload FROM state WHERE key='keep-me' AND scope_id='v41'",
+		).Scan(&payload); err != nil {
+			t.Fatalf("v41 state row lost: %v", err)
+		}
+		if payload != `{"ok":true}` {
+			t.Fatalf("state payload = %q, want %q", payload, `{"ok":true}`)
+		}
+
+		// quota_resets table and index exist.
+		var name string
+		if err := d.db.QueryRowContext(ctx,
+			"SELECT name FROM sqlite_master WHERE type='table' AND name='quota_resets'",
+		).Scan(&name); err != nil {
+			t.Fatalf("quota_resets table not found: %v", err)
+		}
+		if err := d.db.QueryRowContext(ctx,
+			"SELECT name FROM sqlite_master WHERE type='index' AND name='idx_quota_resets_provider_window_reset'",
+		).Scan(&name); err != nil {
+			t.Fatalf("idx_quota_resets_provider_window_reset index not found: %v", err)
+		}
+
+		// Expected columns are selectable.
+		rows, err := d.db.QueryContext(ctx, `
+			SELECT id, provider, account_id, window_key, window_minutes,
+			       reset_at_ms, left_pct, last_live_obs_ms, last_live_age_s,
+			       status, recorded_at
+			FROM quota_resets LIMIT 0`)
+		if err != nil {
+			t.Fatalf("quota_resets columns check failed: %v", err)
+		}
+		rows.Close()
+
+		// CHECK constraint rejects invalid status.
+		if _, err := d.db.ExecContext(ctx, `
+			INSERT INTO quota_resets (provider, account_id, window_key, reset_at_ms, status, recorded_at)
+			VALUES ('anthropic', 'acct-1', 'primary', 1700000000000, 'bogus', 1700000001)`); err == nil {
+			t.Fatalf("expected status CHECK constraint to reject 'bogus'")
+		}
+
+		// Valid insert succeeds and UNIQUE constraint rejects duplicate.
+		if _, err := d.db.ExecContext(ctx, `
+			INSERT INTO quota_resets (
+				provider, account_id, window_key, window_minutes,
+				reset_at_ms, left_pct, last_live_obs_ms, last_live_age_s,
+				status, recorded_at
+			) VALUES ('anthropic', 'acct-1', 'primary', 10080, 1700000000000, 42.5, 1699999400000, 600, 'measured', 1700000001)`); err != nil {
+			t.Fatalf("insert valid quota_resets row: %v", err)
+		}
+		if _, err := d.db.ExecContext(ctx, `
+			INSERT INTO quota_resets (
+				provider, account_id, window_key, reset_at_ms, status, recorded_at
+			) VALUES ('anthropic', 'acct-1', 'primary', 1700000000000, 'unknown', 1700000002)`); err == nil {
+			t.Fatalf("expected UNIQUE constraint violation on duplicate (provider, account_id, window_key, reset_at_ms)")
+		}
+	}
+
+	t.Run("DB_Migrate", func(t *testing.T) {
+		d := setupV41(t)
+		ctx := context.Background()
+
+		if err := d.Migrate(ctx); err != nil {
+			t.Fatalf("Migrate v41->v42: %v", err)
+		}
+		verifyV42(t, d)
+
+		// Idempotent re-run keeps both existing and newly inserted rows.
+		if err := d.Migrate(ctx); err != nil {
+			t.Fatalf("Migrate idempotent re-run: %v", err)
+		}
+		var count int
+		if err := d.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM quota_resets").Scan(&count); err != nil {
+			t.Fatalf("count quota_resets: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("quota_resets count after re-run = %d, want 1", count)
+		}
+	})
+
+	t.Run("Migrator_Run", func(t *testing.T) {
+		d := setupV41(t)
+		ctx := context.Background()
+
+		m, err := NewMigrator(d)
+		if err != nil {
+			t.Fatalf("NewMigrator: %v", err)
+		}
+		applied, err := m.Run(ctx)
+		if err != nil {
+			t.Fatalf("Migrator.Run v41->v42: %v", err)
+		}
+		if want := currentSchemaVersion - 41; applied != want {
+			t.Fatalf("applied = %d, want %d", applied, want)
+		}
+		verifyV42(t, d)
+
+		// Idempotent re-run applies 0 migrations and preserves rows.
+		applied, err = m.Run(ctx)
+		if err != nil {
+			t.Fatalf("Migrator.Run idempotent re-run: %v", err)
+		}
+		if applied != 0 {
+			t.Fatalf("re-run applied = %d, want 0", applied)
+		}
+		var count int
+		if err := d.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM quota_resets").Scan(&count); err != nil {
+			t.Fatalf("count quota_resets: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("quota_resets count after re-run = %d, want 1", count)
+		}
+	})
+}

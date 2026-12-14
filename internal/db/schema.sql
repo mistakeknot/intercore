@@ -921,3 +921,21 @@ WHEN EXISTS (SELECT 1 FROM dispatches WHERE id = OLD.dispatch_id)
 BEGIN
     SELECT RAISE(ABORT, 'dispatch terminal records are deleted only with their dispatch');
 END;
+
+-- v42: unused-quota reset records (opaque account_id only; never emails or labels)
+CREATE TABLE IF NOT EXISTS quota_resets (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider         TEXT NOT NULL,
+    account_id       TEXT NOT NULL,
+    window_key       TEXT NOT NULL,
+    window_minutes   INTEGER,
+    reset_at_ms      INTEGER NOT NULL,
+    left_pct         REAL CHECK (left_pct IS NULL OR (left_pct >= 0 AND left_pct <= 100)),
+    last_live_obs_ms INTEGER,
+    last_live_age_s  INTEGER,
+    status           TEXT NOT NULL CHECK (status IN ('measured', 'unknown')),
+    recorded_at      INTEGER NOT NULL,
+    UNIQUE(provider, account_id, window_key, reset_at_ms)
+);
+CREATE INDEX IF NOT EXISTS idx_quota_resets_provider_window_reset
+    ON quota_resets(provider, window_key, reset_at_ms);
