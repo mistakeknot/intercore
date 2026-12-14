@@ -191,6 +191,13 @@ func (r *Resolver) ResolveDecision(role, producer, policyProfile string, c Decis
 	if c.InvestigationActive && len(c.Reasons) == 0 {
 		return d, fmt.Errorf("active investigation requires classification reasons")
 	}
+	// The minimum is checked against the requested override itself, before and
+	// independently of effort floors, so a floor that would raise the seat back
+	// up cannot make a below-minimum override acceptable.
+	minimum := r.cfg.roleEffortMinimum(role, selectedRole)
+	if minimum != "" && c.EffortOverride != nil && slices.Index(effortLevels, *c.EffortOverride) < slices.Index(effortLevels, minimum) {
+		return d, fmt.Errorf("role %q: effort_override %q is below the role's minimum effort %q", role, *c.EffortOverride, minimum)
+	}
 	rr := NewResolver(&cfg)
 	resolved, err := rr.ResolveDispatchRoleForProducer(selectedRole, producer)
 	d.ResolvedDispatch = resolved
@@ -271,6 +278,9 @@ func (r *Resolver) ResolveDecision(role, producer, policyProfile string, c Decis
 		if override != nil && override.Applied && effortErr == nil {
 			final := candidate.Profile.ReasoningEffort
 			override.FinalEffort = &final
+		}
+		if reason == "" && minimum != "" && slices.Index(effortLevels, candidate.Profile.ReasoningEffort) < slices.Index(effortLevels, minimum) {
+			reason = "below_role_minimum"
 		}
 		if reason != "" {
 			d.Excluded = append(d.Excluded, ExcludedDispatchCandidate{candidate, reason})

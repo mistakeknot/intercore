@@ -841,3 +841,160 @@ func TestReasoningEffortFloorExemptionsKeyOnRequestedRoleAcrossChain(t *testing.
 		}
 	}
 }
+
+// minimumConfig adds a design-author role whose single seat declares xhigh
+// and whose policy minimum is xhigh, beside the ordinary effortConfig roles.
+func minimumConfig() *Config {
+	cfg := effortConfig()
+	cfg.Dispatch.EffortFloors["foundational-invariants"] = "xhigh"
+	cfg.Dispatch.Roles["design-author"] = "author"
+	cfg.Dispatch.Tiers["author"] = DispatchProfile{Backend: "codex", Model: "gpt-6.3-astra", ReasoningEffort: "xhigh"}
+	cfg.Dispatch.RoleEffortMinimums = map[string]string{"design-author": "xhigh"}
+	return cfg
+}
+
+func TestRoleEffortMinimumRefusesLowerOverride(t *testing.T) {
+	for _, reasons := range [][]string{nil, {"foundational-invariants"}} {
+		for _, override := range []string{"low", "medium", "high"} {
+			t.Run(strings.Join(append([]string{override}, reasons...), "/"), func(t *testing.T) {
+				c := effortContext(reasons...)
+				c.EffortOverride = &override
+				d, err := NewResolver(minimumConfig()).ResolveDecision("design-author", "", "", c)
+				if err == nil || !strings.Contains(err.Error(), `below the role's minimum effort "xhigh"`) {
+					t.Fatalf("err = %v, decision = %+v", err, d)
+				}
+				if d.ProfileRef != "" || d.Profile.Model != "" || d.EffortOverride != nil {
+					t.Fatalf("refused decision selected a seat: %+v", d)
+				}
+			})
+		}
+	}
+}
+
+func TestRoleEffortMinimumAllowsEqualOverride(t *testing.T) {
+	for _, reasons := range [][]string{nil, {"foundational-invariants"}} {
+		override := "xhigh"
+		c := effortContext(reasons...)
+		c.EffortOverride = &override
+		d, err := NewResolver(minimumConfig()).ResolveDecision("design-author", "", "", c)
+		if err != nil || d.ProfileRef != "author" || d.Profile.ReasoningEffort != "xhigh" || d.EffortOverride == nil || !d.EffortOverride.Applied || d.EffortOverride.Changed {
+			t.Fatalf("reasons %v: decision = %+v, %v", reasons, d, err)
+		}
+		d, err = NewResolver(minimumConfig()).ResolveDecision("design-author", "", "", effortContext(reasons...))
+		if err != nil || d.ProfileRef != "author" || d.Profile.ReasoningEffort != "xhigh" || d.EffortOverride != nil {
+			t.Fatalf("reasons %v, no override: decision = %+v, %v", reasons, d, err)
+		}
+	}
+}
+
+func TestRoleEffortMinimumAllowsHigherOverride(t *testing.T) {
+	cfg := minimumConfig()
+	cfg.Dispatch.RoleEffortMinimums["deep-execution"] = "medium"
+	for _, override := range []string{"high", "xhigh"} {
+		c := effortContext()
+		c.EffortOverride = &override
+		d, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", c)
+		if err != nil || d.ProfileRef != "astra" || d.Profile.ReasoningEffort != override || d.EffortOverride == nil || !d.EffortOverride.Changed {
+			t.Fatalf("override %s: decision = %+v, %v", override, d, err)
+		}
+	}
+	low := "low"
+	c := effortContext()
+	c.EffortOverride = &low
+	if _, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", c); err == nil || !strings.Contains(err.Error(), `effort_override "low" is below the role's minimum effort "medium"`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A minimum on the requested role still holds after elevation selects another.
+func TestRoleEffortMinimumHoldsAcrossElevation(t *testing.T) {
+	cfg := minimumConfig()
+	setEffort(cfg, "astra", "xhigh")
+	cfg.Dispatch.RoleEffortMinimums["planning"] = "xhigh"
+	override := "high"
+	c := effortContext("foundational-invariants")
+	c.EffortOverride = &override
+	if _, err := NewResolver(cfg).ResolveDecision("planning", "", "", c); err == nil || !strings.Contains(err.Error(), "below the role's minimum") {
+		t.Fatalf("elevated planning accepted a below-minimum override: %v", err)
+	}
+}
+
+// After overrides and floors, no seat below the minimum is selected, so a
+// lower-effort fallback cannot carry the role under it.
+func TestRoleEffortMinimumExcludesFallbacksBelowIt(t *testing.T) {
+	cfg := minimumConfig()
+	setEffort(cfg, "astra", "high")
+	cfg.Dispatch.RoleEffortMinimums["deep-execution"] = "high"
+	d, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", effortContext())
+	if err != nil || d.ProfileRef != "astra" || len(d.FallbackChain) != 1 || d.FallbackChain[0].ProfileRef != "kimi" {
+		t.Fatalf("decision = %+v, %v", d, err)
+	}
+	var excluded []string
+	for _, e := range d.Excluded {
+		if e.Reason != "below_role_minimum" {
+			t.Fatalf("excluded = %+v", d.Excluded)
+		}
+		excluded = append(excluded, e.ProfileRef)
+	}
+	if !slices.Equal(excluded, []string{"opus", "sol"}) {
+		t.Fatalf("excluded = %v", excluded)
+	}
+	available := effortContext()
+	available.AvailableModels = []string{"claude-opus-5", "gpt-6-sol"}
+	if _, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", available); err == nil || !strings.Contains(err.Error(), "no eligible model") {
+		t.Fatalf("below-minimum fallbacks were selected: %v", err)
+	}
+}
+
+// Roles without a declared minimum keep the existing override behaviour.
+func TestRoleEffortMinimumLeavesOtherRolesUnchanged(t *testing.T) {
+	low := "low"
+	for _, cfg := range []*Config{effortConfig(), minimumConfig()} {
+		c := effortContext()
+		c.EffortOverride = &low
+		d, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", c)
+		if err != nil || d.Profile.ReasoningEffort != "low" || len(d.FallbackChain) != 3 || len(d.Excluded) != 0 {
+			t.Fatalf("decision = %+v, %v", d, err)
+		}
+	}
+}
+
+func TestRoleEffortMinimumValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		minimums map[string]string
+		want     string
+	}{
+		{"unknown-role", map[string]string{"designer": "xhigh"}, `"designer": unknown role`},
+		{"unknown-effort", map[string]string{"design-author": "max"}, `unknown effort "max"`},
+		{"empty-effort", map[string]string{"design-author": ""}, `unknown effort ""`},
+		{"declared-below", map[string]string{"planning": "high"}, `tier "astra" declares effort "medium", below the minimum "high"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimumConfig()
+			cfg.Dispatch.RoleEffortMinimums = tc.minimums
+			_, err := NewResolver(cfg).ResolveDecision("design-author", "", "", DecisionContext{})
+			if err == nil || !strings.Contains(err.Error(), "dispatch.role_effort_minimums") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestRoleEffortMinimumLoadsFromPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routing.yaml")
+	policy := "dispatch:\n  role_effort_minimums: {design-author: xhigh}\n  roles: {design-author: author}\n  tiers:\n    author: {backend: codex, model: gpt-6.3-astra, reasoning_effort: xhigh}\n"
+	if err := os.WriteFile(path, []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path, "")
+	if err != nil || cfg.Dispatch.RoleEffortMinimums["design-author"] != "xhigh" {
+		t.Fatalf("cfg = %+v, %v", cfg, err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(policy, "reasoning_effort: xhigh", "reasoning_effort: high", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path, ""); err == nil || !strings.Contains(err.Error(), "dispatch.role_effort_minimums") {
+		t.Fatalf("load accepted a tier below its role minimum: %v", err)
+	}
+}

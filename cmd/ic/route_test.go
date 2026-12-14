@@ -473,3 +473,107 @@ calibration: {mode: enforce}
 		t.Fatalf("role calibration escaped diagnostics: %#v", got)
 	}
 }
+
+func minimumRoutePolicy(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "routing.yaml")
+	policy := `reasoning:
+  frontier_models: [gpt-6.3-astra, gpt-6-astra, claude-opus-5]
+  frontier_reasons: [foundational-invariants]
+dispatch:
+  effort_floors: {foundational-invariants: xhigh}
+  role_effort_minimums: {design-author: xhigh, deep-execution: medium}
+  roles: {design-author: design-author-astra, planning: astra, frontier-planning: astra, deep-execution: astra}
+  tiers:
+    design-author-astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: xhigh, fallbacks: []}
+    astra: {backend: codex, model: gpt-6-astra, reasoning_effort: high, fallbacks: [opus]}
+    opus: {backend: claude, model: claude-opus-5, reasoning_effort: medium}
+`
+	if err := os.WriteFile(path, []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldJSON := flagJSON
+	flagJSON = true
+	t.Cleanup(func() { flagJSON = oldJSON })
+	return path
+}
+
+// A direct route dispatch refuses an override below the role's declared
+// minimum, with and without classification reasons whose floor would raise it.
+func TestRouteDispatchRefusesOverrideBelowRoleMinimum(t *testing.T) {
+	policy := minimumRoutePolicy(t)
+	for _, ctx := range []string{`{"reasons":[]}`, `{"reasons":["foundational-invariants"],"rationale":"floored"}`} {
+		for _, value := range []string{"low", "medium", "high"} {
+			for _, via := range []string{"flag", "context"} {
+				t.Run(value+"/"+via+"/"+ctx, func(t *testing.T) {
+					content := ctx
+					args := []string{"--policy=" + policy, "--role=design-author"}
+					if via == "flag" {
+						args = append(args, "--effort-override="+value)
+					} else {
+						content = ctx[:len(ctx)-1] + `,"effort_override":"` + value + `"}`
+					}
+					args = append(args, "--context-file="+effortRouteContext(t, content))
+					code, out := captureRouteStdout(t, func() int { return cmdRouteDispatch(context.Background(), args) })
+					if code != 1 || len(out) != 0 {
+						t.Fatalf("code=%d, output=%s", code, out)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestRouteDispatchRoleMinimumAllowsEqualAndHigher(t *testing.T) {
+	policy := minimumRoutePolicy(t)
+	for _, tc := range []struct{ role, override, context, want string }{
+		{"design-author", "xhigh", `{"reasons":[]}`, "xhigh"},
+		{"design-author", "xhigh", `{"reasons":["foundational-invariants"],"rationale":"floored"}`, "xhigh"},
+		{"design-author", "", `{"reasons":[]}`, "xhigh"},
+		{"deep-execution", "medium", `{"reasons":[]}`, "medium"},
+		{"deep-execution", "xhigh", `{"reasons":[]}`, "xhigh"},
+	} {
+		t.Run(tc.role+"/"+tc.override+"/"+tc.context, func(t *testing.T) {
+			args := []string{"--policy=" + policy, "--role=" + tc.role, "--context-file=" + effortRouteContext(t, tc.context)}
+			if tc.override != "" {
+				args = append(args, "--effort-override="+tc.override)
+			}
+			code, out := captureRouteStdout(t, func() int { return cmdRouteDispatch(context.Background(), args) })
+			if code != 0 {
+				t.Fatalf("code=%d, output=%s", code, out)
+			}
+			var got routing.ReasoningDecision
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Profile.ReasoningEffort != tc.want {
+				t.Fatalf("decision = %s", out)
+			}
+		})
+	}
+	code, _ := captureRouteStdout(t, func() int {
+		return cmdRouteDispatch(context.Background(), []string{"--policy=" + policy, "--role=deep-execution", "--effort-override=low"})
+	})
+	if code == 0 {
+		t.Fatal("deep-execution accepted an override below its medium minimum")
+	}
+}
+
+// Roles without a declared minimum keep the existing override behaviour.
+func TestRouteDispatchRoleMinimumLeavesOrdinaryRolesUnchanged(t *testing.T) {
+	for _, policy := range []string{effortRoutePolicy(t), minimumRoutePolicy(t)} {
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRouteDispatch(context.Background(), []string{"--policy=" + policy, "--role=planning", "--effort-override=low"})
+		})
+		if code != 0 {
+			t.Fatalf("code=%d, output=%s", code, out)
+		}
+		var got routing.ReasoningDecision
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Profile.ReasoningEffort != "low" || len(got.FallbackChain) != 1 || got.FallbackChain[0].Profile.ReasoningEffort != "medium" {
+			t.Fatalf("decision = %s", out)
+		}
+	}
+}

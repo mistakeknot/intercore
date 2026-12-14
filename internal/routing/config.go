@@ -52,11 +52,15 @@ type DispatchConfig struct {
 	EffortFloors map[string]string `yaml:"effort_floors"`
 	// EffortFloorExemptions maps a requested role to floor reasons that do not
 	// raise its candidates' effort. The reasons still classify the decision.
-	EffortFloorExemptions map[string][]string        `yaml:"effort_floor_exemptions"`
-	ModelAliases          map[string]string          `yaml:"model_aliases"`
-	Roles                 map[string]string          `yaml:"roles"`
-	Tiers                 map[string]DispatchProfile `yaml:"tiers"`
-	Fallback              map[string]string          `yaml:"fallback"` // legacy missing-tier aliases
+	EffortFloorExemptions map[string][]string `yaml:"effort_floor_exemptions"`
+	// RoleEffortMinimums maps a role to the lowest reasoning effort it may be
+	// dispatched at. An effort_override below it is refused whatever floors
+	// apply, and no seat whose final effort is below it is selected.
+	RoleEffortMinimums map[string]string          `yaml:"role_effort_minimums"`
+	ModelAliases       map[string]string          `yaml:"model_aliases"`
+	Roles              map[string]string          `yaml:"roles"`
+	Tiers              map[string]DispatchProfile `yaml:"tiers"`
+	Fallback           map[string]string          `yaml:"fallback"` // legacy missing-tier aliases
 	// CrossLabFirst lists review roles whose eligible seats from another
 	// frontier lab than the producer's are tried before same-lab seats.
 	CrossLabFirst []string `yaml:"cross_lab_first"`
@@ -198,7 +202,31 @@ func (c *Config) validateEffortFloors() error {
 			}
 		}
 	}
+	for role, minimum := range c.Dispatch.RoleEffortMinimums {
+		ref, ok := c.Dispatch.Roles[role]
+		if !ok {
+			return fmt.Errorf("dispatch.role_effort_minimums entry %q: unknown role", role)
+		}
+		if !slices.Contains(effortLevels, minimum) {
+			return fmt.Errorf("dispatch.role_effort_minimums entry %q: unknown effort %q", role, minimum)
+		}
+		if p, ok := c.Dispatch.Tiers[ref]; ok && slices.Index(effortLevels, p.ReasoningEffort) < slices.Index(effortLevels, minimum) {
+			return fmt.Errorf("dispatch.role_effort_minimums entry %q: tier %q declares effort %q, below the minimum %q", role, ref, p.ReasoningEffort, minimum)
+		}
+	}
 	return nil
+}
+
+// roleEffortMinimum returns the strictest declared minimum among roles, so a
+// minimum on a requested role still holds after it is elevated to another.
+func (c *Config) roleEffortMinimum(roles ...string) string {
+	minimum := ""
+	for _, role := range roles {
+		if m, ok := c.Dispatch.RoleEffortMinimums[role]; ok && slices.Index(effortLevels, m) > slices.Index(effortLevels, minimum) {
+			minimum = m
+		}
+	}
+	return minimum
 }
 
 // validateFrontierModels fails config load loudly, naming the bad entry,
