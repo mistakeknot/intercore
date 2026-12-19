@@ -8,6 +8,7 @@ import (
 	"github.com/mistakeknot/intercore/internal/lane"
 	"github.com/mistakeknot/intercore/internal/observation"
 	"github.com/mistakeknot/intercore/internal/phase"
+	"github.com/mistakeknot/intercore/internal/routing"
 	"github.com/mistakeknot/intercore/internal/runtrack"
 	"github.com/mistakeknot/intercore/internal/scheduler"
 )
@@ -65,6 +66,9 @@ var CLIContracts = []ContractType{
 
 	// observation
 	{Name: "situation-snapshot", Instance: observation.Snapshot{}},
+
+	// routing
+	{Name: "route-capabilities", Instance: routing.CapabilitiesResponse{}},
 }
 
 // EventContracts lists types used for the event bus.

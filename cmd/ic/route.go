@@ -35,6 +35,7 @@ Subcommands:
   dispatch --tier=<name>                            Resolve a dispatch tier to model
   dispatch --role=<name> [--policy=<path>] [--context-file=<json>] [--effort-override=<level>] [--policy-profile=<name>] [--producer-identity=<id>] [--calibration=<path>] --json  Resolve independent role profiles
   identity --model=<id>                            Canonical model identity for review separation
+  capabilities [--json]                            Show supported routing policy capabilities
   dispatch --type=<name> [--phase=<p>]             Resolve subagent type to model
   table   [--phase=<p>]                             Show full routing table
   record  --agent=<a> --model=<m> --rule=<r> ...    Record a routing decision
@@ -78,6 +79,8 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 			fmt.Println(model)
 		}
 		return 0
+	case "capabilities":
+		return cmdRouteCapabilities(ctx, args[1:])
 	case "table":
 		return cmdRouteTable(ctx, args[1:])
 	case "record":
@@ -626,6 +629,39 @@ func cmdRouteDispatch(ctx context.Context, args []string) int {
 		enc.Encode(out)
 	} else {
 		fmt.Println(model)
+	}
+	return 0
+}
+
+func cmdRouteCapabilities(ctx context.Context, args []string) int {
+	f := cli.ParseFlags(args)
+	if len(f.Positionals) > 0 {
+		fmt.Fprintf(os.Stderr, "ic route capabilities: unexpected arguments %q\n", f.Positionals)
+		return 3
+	}
+	if bad := f.Unknown("json"); len(bad) > 0 {
+		fmt.Fprintf(os.Stderr, "ic route capabilities: unknown flag(s) --%s\n", strings.Join(bad, ", --"))
+		return 3
+	}
+	jsonFlag, err := strictBoolFlag(f, "json")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ic route capabilities: %v\n", err)
+		return 3
+	}
+	useJSON := flagJSON || jsonFlag
+	caps := routing.SupportedCapabilities()
+	if useJSON {
+		out := routing.CapabilitiesResponse{
+			Capabilities:  caps,
+			SchemaVersion: routing.RoutingCapabilitiesSchemaVersion,
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(out)
+		return 0
+	}
+	for _, c := range caps {
+		fmt.Println(c)
 	}
 	return 0
 }

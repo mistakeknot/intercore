@@ -33,6 +33,24 @@ func stripModelDecoration(model string) string {
 	return model
 }
 
+// Canonical lab identifiers shared between built-in family inference and
+// dispatch.models catalog validation.
+const (
+	LabAnthropic = "anthropic"
+	LabGoogle    = "google"
+	LabLocal     = "local"
+	LabMoonshot  = "moonshot"
+	LabOpenAI    = "openai"
+)
+
+var canonicalLabs = []string{
+	LabAnthropic,
+	LabGoogle,
+	LabLocal,
+	LabMoonshot,
+	LabOpenAI,
+}
+
 func (r *Resolver) expandModelAlias(model string) (string, error) {
 	model = stripModelDecoration(model)
 	seen := map[string]bool{}
@@ -52,17 +70,44 @@ func (r *Resolver) expandModelAlias(model string) (string, error) {
 	}
 }
 
-// CanonicalModelIdentity compares model families conservatively across provider
-// wrappers, context-window decorations, configured aliases and dated snapshots.
-// Unknown symbolic aliases fail closed instead of being treated as independent.
-func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
+// resolveDispatchedModel strips provider/context decorations, expands configured
+// aliases, and applies undated-alias pinning while preserving dated snapshot
+// pins whenever the undated name itself is not aliased away.
+func (r *Resolver) resolveDispatchedModel(model string) (string, error) {
 	expanded, err := r.expandModelAlias(model)
 	if err != nil {
 		return "", err
 	}
-	expanded, err = r.expandModelAlias(snapshotSuffix.ReplaceAllString(expanded, ""))
+	// An alias on the undated name pins every dated spelling of it. Judge and
+	// dispatch the same model: otherwise the dated name goes to its own
+	// backend while the alias target decides which lab it counts as.
+	undated := snapshotSuffix.ReplaceAllString(expanded, "")
+	pinned, err := r.expandModelAlias(undated)
 	if err != nil {
 		return "", err
+	}
+	if pinned != undated {
+		return pinned, nil
+	}
+	return expanded, nil
+}
+
+// CanonicalModelIdentity compares model families conservatively across provider
+// wrappers, context-window decorations, configured aliases and dated snapshots.
+// Unknown symbolic aliases fail closed instead of being treated as independent.
+func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
+	rawExpanded, err := r.expandModelAlias(model)
+	if err != nil {
+		return "", err
+	}
+	expanded, err := r.expandModelAlias(snapshotSuffix.ReplaceAllString(rawExpanded, ""))
+	if err != nil {
+		return "", err
+	}
+	if r.cfg != nil && r.cfg.hasModelCatalog() {
+		if _, _, ok := r.cfg.lookupCatalogEntry(rawExpanded, expanded); ok {
+			return expanded, nil
+		}
 	}
 	if knownModelFamily(expanded) {
 		return expanded, nil
@@ -89,6 +134,12 @@ func knownModelFamily(identity string) bool {
 // configured aliases and removes all same-model validators, including fallbacks.
 // Legacy tier resolution remains unchanged for model-only consumers.
 func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (ResolvedDispatch, error) {
+	if err := r.cfg.validateRequiredCapabilities(); err != nil {
+		return ResolvedDispatch{}, err
+	}
+	if err := r.cfg.validateModelCatalog(); err != nil {
+		return ResolvedDispatch{}, err
+	}
 	resolved, ok := r.ResolveDispatchRole(role)
 	if !ok {
 		return ResolvedDispatch{}, fmt.Errorf("role %q: no dispatch profile found", role)
@@ -97,7 +148,13 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	if review && producer == "" {
 		return ResolvedDispatch{}, fmt.Errorf("role %q requires --producer-identity", role)
 	}
+	producerDispatched := ""
 	if producer != "" {
+		var err error
+		producerDispatched, err = r.resolveDispatchedModel(producer)
+		if err != nil {
+			return ResolvedDispatch{}, fmt.Errorf("producer: %w", err)
+		}
 		identity, err := r.CanonicalModelIdentity(producer)
 		if err != nil {
 			return ResolvedDispatch{}, fmt.Errorf("producer: %w", err)
@@ -107,27 +164,28 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	candidates := append([]DispatchCandidate{{ProfileRef: resolved.ProfileRef, Profile: resolved.Profile}}, resolved.FallbackChain...)
 	eligible := []DispatchCandidate{}
 	for i, candidate := range candidates {
-		model, err := r.expandModelAlias(candidate.Profile.Model)
+		model, err := r.resolveDispatchedModel(candidate.Profile.Model)
 		if err != nil {
 			return ResolvedDispatch{}, err
-		}
-		// An alias on the undated name pins every dated spelling of it. Judge and
-		// dispatch the same model: otherwise the dated name goes to its own
-		// backend while the alias target decides which lab it counts as.
-		undated := snapshotSuffix.ReplaceAllString(model, "")
-		pinned, err := r.expandModelAlias(undated)
-		if err != nil {
-			return ResolvedDispatch{}, err
-		}
-		if pinned != undated {
-			model = pinned
 		}
 		candidate.Profile.Model = model
 		identity, err := r.CanonicalModelIdentity(model)
-		if err != nil && (review || producer != "") {
+		if err != nil && (review || producer != "" || r.cfg.hasModelCatalog()) {
 			return ResolvedDispatch{}, fmt.Errorf("profile %q: %w", candidate.ProfileRef, err)
 		}
 		candidate.Profile.ModelIdentity = identity
+		if r.cfg.hasModelCatalog() {
+			entry, matchedKey, ok := r.cfg.lookupCatalogEntry(model, identity)
+			if !ok {
+				return ResolvedDispatch{}, fmt.Errorf("profile %q: model %q resolves to %q, which is not declared in dispatch.models", candidate.ProfileRef, candidate.Profile.Model, identity)
+			}
+			if entry.Status == ModelStatusForbidden {
+				return ResolvedDispatch{}, fmt.Errorf("profile %q: model %q resolves to forbidden model %q", candidate.ProfileRef, candidate.Profile.Model, matchedKey)
+			}
+			if candidate.Profile.Backend == "codex" && entry.Backend == candidate.Profile.Backend && entry.MinCLI != "" {
+				candidate.Profile.MinimumCodexVersion = stricterCLIVersion(candidate.Profile.MinimumCodexVersion, entry.MinCLI)
+			}
+		}
 		if candidate.Profile.Role == "" {
 			candidate.Profile.Role = role
 		}
@@ -141,7 +199,7 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		// A Gemini producer is never reviewed by any Google seat, not only the
 		// same model: the Gemini line is one lab's output, and the review tool
 		// treats lab independence as the point for it.
-		if producer != "" && modelLab(resolved.ProducerModel) == "google" && modelLab(identity) == "google" {
+		if producer != "" && r.cfg.modelLabFor(producerDispatched, resolved.ProducerModel) == LabGoogle && r.cfg.modelLabFor(candidate.Profile.Model, identity) == LabGoogle {
 			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
 			if i == 0 {
 				resolved.FallbackReason = "producer_lab_conflict"
@@ -155,7 +213,7 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	}
 	if producer != "" && slices.Contains(r.cfg.Dispatch.CrossLabFirst, role) {
 		primaryBeforeReorder := eligible[0].ProfileRef
-		eligible, resolved.CrossLabReorder = r.crossLabFirst(eligible, resolved.ProducerModel)
+		eligible, resolved.CrossLabReorder = r.crossLabFirst(eligible, producerDispatched, resolved.ProducerModel)
 		// A reorder can promote a different eligible candidate to primary. Record
 		// that as the fallback reason, but never clobber a reason already set
 		// above by the producer-conflict exclusion: that reason explains why the
@@ -184,13 +242,13 @@ type CandidateReorder struct {
 func modelLab(identity string) string {
 	switch {
 	case strings.HasPrefix(identity, "gpt-"):
-		return "openai"
+		return LabOpenAI
 	case strings.HasPrefix(identity, "claude-"):
-		return "anthropic"
+		return LabAnthropic
 	case strings.HasPrefix(identity, "kimi"):
-		return "moonshot"
+		return LabMoonshot
 	case strings.HasPrefix(identity, "gemini-"):
-		return "google"
+		return LabGoogle
 	}
 	return ""
 }
@@ -199,20 +257,23 @@ func modelLab(identity string) string {
 // producer's ahead of the rest, so a review role reaches another lab before a
 // same-lab seat. Non-frontier labs keep their policy position. Policy order is
 // otherwise preserved, and a nil reorder means the order did not change.
-func (r *Resolver) crossLabFirst(eligible []DispatchCandidate, producerModel string) ([]DispatchCandidate, *CandidateReorder) {
-	producerLab := modelLab(producerModel)
+func (r *Resolver) crossLabFirst(eligible []DispatchCandidate, producerDispatched, producerModel string) ([]DispatchCandidate, *CandidateReorder) {
+	producerLab := r.cfg.modelLabFor(producerDispatched, producerModel)
 	if producerLab == "" {
 		return eligible, nil
 	}
 	frontierLabs := map[string]bool{}
 	for _, m := range r.cfg.Reasoning.FrontierModels {
-		if id, err := r.CanonicalModelIdentity(m); err == nil && modelLab(id) != "" {
-			frontierLabs[modelLab(id)] = true
+		dispatched, _ := r.resolveDispatchedModel(m)
+		if id, err := r.CanonicalModelIdentity(m); err == nil {
+			if lab := r.cfg.modelLabFor(dispatched, id); lab != "" {
+				frontierLabs[lab] = true
+			}
 		}
 	}
 	var first, rest []DispatchCandidate
 	for _, c := range eligible {
-		lab := modelLab(c.Profile.ModelIdentity)
+		lab := r.cfg.modelLabFor(c.Profile.Model, c.Profile.ModelIdentity)
 		if lab != producerLab && frontierLabs[lab] {
 			first = append(first, c)
 		} else {

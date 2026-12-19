@@ -103,6 +103,10 @@ func (r *Resolver) ResolveModelDetailed(opts ResolveOpts, artifact *CalibrationA
 	case artifact.metadata.SchemaVersion != nil && *artifact.metadata.SchemaVersion == 1:
 		metadata.Disposition = "static"
 		metadata.FallbackReason = stringPointer("schema_1_diagnostic_only")
+	case mode == "enforce" && r.isForbiddenSubagentModel(recommended):
+		metadata.Disposition = "static"
+		metadata.FallbackReason = stringPointer("forbidden_model")
+		metadata.Exclusions = append(metadata.Exclusions, CalibrationExclusion{Scope: "model", Reason: "forbidden_model"})
 	case mode == "enforce":
 		metadata.Disposition = "applied"
 		selected = recommended
@@ -224,6 +228,12 @@ func (r *Resolver) resolveStaticModel(opts ResolveOpts) (string, bool) {
 }
 
 func (r *Resolver) finalizeModel(opts ResolveOpts, result string) string {
+	// Reject forbidden models before any fallback or safety floor clamping can
+	// rewrite them, protecting in-memory Config callers in addition to LoadConfig.
+	if r.isForbiddenSubagentModel(result) {
+		return ""
+	}
+
 	// Fable-window fallback: fable resolves only while the window is open;
 	// otherwise degrade to opus (fail-closed, never below today's tier).
 	if result == "fable" && !fableWindowOpen() {
@@ -235,15 +245,34 @@ func (r *Resolver) finalizeModel(opts ResolveOpts, result string) string {
 		result = r.applyFloor(opts.Agent, result)
 	}
 
+	// Also reject if fallback or floor clamping landed on a forbidden model.
+	if r.isForbiddenSubagentModel(result) {
+		return ""
+	}
+
 	return result
 }
 
 // ResolveDispatchTier resolves a dispatch tier name to a model ID.
-// Follows the fallback chain up to 3 hops.
+// Follows the fallback chain up to 3 hops. When dispatch.models is configured,
+// validates the catalog and expands model aliases so --tier and --role agree.
 func (r *Resolver) ResolveDispatchTier(tier string) string {
 	resolved, ok := r.resolveDispatch(tier)
 	if !ok {
 		return ""
+	}
+	if r.cfg.hasModelCatalog() {
+		if err := r.cfg.validateRequiredCapabilities(); err != nil {
+			return ""
+		}
+		if err := r.cfg.validateModelCatalog(); err != nil {
+			return ""
+		}
+		model, err := r.resolveDispatchedModel(resolved.Profile.Model)
+		if err != nil {
+			return ""
+		}
+		return model
 	}
 	return resolved.Profile.Model
 }

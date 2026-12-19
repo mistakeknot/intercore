@@ -341,6 +341,7 @@ ic route dispatch --tier=<name>                       Resolve a dispatch tier to
 ic route dispatch --role=<name> [--policy=<path>] [--context-file=<json>] [--effort-override=<level>] [--policy-profile=<name>] [--producer-identity=<id>] [--calibration=<path>] --json
 ic route dispatch --type=<name> [--phase=<p>]         Resolve a subagent type to a model
 ic route identity --model=<id>                        Canonical model identity for review separation
+ic route capabilities [--json]                        Show supported routing policy capabilities
 ic route table [--phase=<p>]                          Full routing table
 ic route record --agent=<a> --model=<m> --rule=<r>    Record a routing decision
 ic route list [--agent=<a>] [--model=<m>] [--limit=N]
