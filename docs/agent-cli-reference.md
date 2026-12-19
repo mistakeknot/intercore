@@ -90,7 +90,7 @@ Registered contract types cover: coordination, dispatch, phase/run, runtrack, sc
 |--------|----------|
 | Core | `init`, `health`, `version`, `compat` |
 | State/Sentinel | `state set/get/delete/list/prune`, `sentinel check/reset/list/prune` |
-| Run | `run create/status/advance/phase/list/events/cancel/current/set/skip/rollback/tokens/budget/agent/artifact/action` |
+| Run | `run create/status/advance/phase/list/events/cancel/current/set/skip/rollback/tokens/budget/agent/artifact/action` and [`run handoff`](cli/run-handoff.md) |
 | Dispatch | `dispatch spawn/status/list/poll/wait/kill/tokens/prune` |
 | Gate | `gate check/override/rules` |
 | Lock | `lock acquire/release/list/stale/clean` |

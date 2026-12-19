@@ -22,6 +22,8 @@ var schemaDDL string
 
 const (
 	currentSchemaVersion = 41
+	// CurrentSchemaVersion is the exact layout used by versioned evidence snapshots.
+	CurrentSchemaVersion = currentSchemaVersion
 	maxSchemaVersion     = 41
 )
 
