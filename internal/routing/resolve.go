@@ -239,11 +239,33 @@ func (r *Resolver) finalizeModel(opts ResolveOpts, result string) string {
 }
 
 // ResolveDispatchTier resolves a dispatch tier name to a model ID.
-// Follows the fallback chain up to 3 hops.
+// Follows the fallback chain up to 3 hops. When dispatch.models is configured,
+// validates the catalog and expands model aliases so --tier and --role agree.
 func (r *Resolver) ResolveDispatchTier(tier string) string {
 	resolved, ok := r.resolveDispatch(tier)
 	if !ok {
 		return ""
+	}
+	if r.cfg.hasModelCatalog() {
+		if err := r.cfg.validateRequiredCapabilities(); err != nil {
+			return ""
+		}
+		if err := r.cfg.validateModelCatalog(); err != nil {
+			return ""
+		}
+		model, err := r.expandModelAlias(resolved.Profile.Model)
+		if err != nil {
+			return ""
+		}
+		undated := snapshotSuffix.ReplaceAllString(model, "")
+		pinned, err := r.expandModelAlias(undated)
+		if err != nil {
+			return ""
+		}
+		if pinned != undated {
+			model = pinned
+		}
+		return model
 	}
 	return resolved.Profile.Model
 }

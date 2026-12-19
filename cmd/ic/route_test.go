@@ -577,3 +577,169 @@ func TestRouteDispatchRoleMinimumLeavesOrdinaryRolesUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteCapabilitiesJSONAndText(t *testing.T) {
+	oldJSON := flagJSON
+	t.Cleanup(func() { flagJSON = oldJSON })
+
+	wantCaps := []string{
+		"dispatch_models",
+		"forbidden_model_enforcement",
+		"model_aliases",
+		"role_effort_minimums",
+	}
+
+	t.Run("global-json-flag", func(t *testing.T) {
+		flagJSON = true
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRoute(context.Background(), []string{"capabilities"})
+		})
+		if code != 0 {
+			t.Fatalf("code=%d, output=%s", code, out)
+		}
+		var got routing.CapabilitiesResponse
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("unmarshal %q: %v", out, err)
+		}
+		if got.SchemaVersion != 1 || !reflect.DeepEqual(got.Capabilities, wantCaps) {
+			t.Fatalf("got = %+v, want schema_version=1 capabilities=%v", got, wantCaps)
+		}
+	})
+
+	t.Run("subcommand-json-flag", func(t *testing.T) {
+		flagJSON = false
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRoute(context.Background(), []string{"capabilities", "--json"})
+		})
+		if code != 0 {
+			t.Fatalf("code=%d, output=%s", code, out)
+		}
+		var got routing.CapabilitiesResponse
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("unmarshal %q: %v", out, err)
+		}
+		if got.SchemaVersion != 1 || !reflect.DeepEqual(got.Capabilities, wantCaps) {
+			t.Fatalf("got = %+v, want schema_version=1 capabilities=%v", got, wantCaps)
+		}
+	})
+
+	t.Run("text-output", func(t *testing.T) {
+		flagJSON = false
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRoute(context.Background(), []string{"capabilities"})
+		})
+		if code != 0 {
+			t.Fatalf("code=%d, output=%s", code, out)
+		}
+		want := "dispatch_models\nforbidden_model_enforcement\nmodel_aliases\nrole_effort_minimums\n"
+		if string(out) != want {
+			t.Fatalf("text output = %q, want %q", string(out), want)
+		}
+	})
+
+	t.Run("rejects-unknown-flag-and-positionals", func(t *testing.T) {
+		flagJSON = false
+		if code, _ := captureRouteStdout(t, func() int {
+			return cmdRoute(context.Background(), []string{"capabilities", "--bogus"})
+		}); code != 3 {
+			t.Fatalf("unknown flag code=%d, want 3", code)
+		}
+		if code, _ := captureRouteStdout(t, func() int {
+			return cmdRoute(context.Background(), []string{"capabilities", "extra"})
+		}); code != 3 {
+			t.Fatalf("positional arg code=%d, want 3", code)
+		}
+	})
+}
+
+func TestRouteDispatchCatalogAndRequiredCapabilities(t *testing.T) {
+	oldJSON := flagJSON
+	flagJSON = true
+	t.Cleanup(func() { flagJSON = oldJSON })
+
+	t.Run("catalog-policy-resolves-and-inherits-min-cli", func(t *testing.T) {
+		policy := filepath.Join(t.TempDir(), "routing.yaml")
+		body := `reasoning:
+  frontier_models: [openai_frontier]
+  frontier_reasons: [foundational-invariants]
+dispatch:
+  required_capabilities: [dispatch_models, forbidden_model_enforcement, model_aliases, role_effort_minimums]
+  models:
+    gpt-6.4-astra:
+      lab: openai
+      backend: codex
+      efforts: [low, medium, high, xhigh, persistent]
+      min_cli: "0.185.0"
+      status: active
+    gpt-6.2-astra:
+      lab: openai
+      backend: codex
+      status: forbidden
+  model_aliases:
+    openai_frontier: gpt-6.4-astra
+  effort_floors: {foundational-invariants: high}
+  role_effort_minimums: {deep-execution: xhigh}
+  roles: {deep-execution: deep-astra}
+  tiers:
+    deep-astra: {backend: codex, model: openai_frontier, reasoning_effort: persistent}
+`
+		if err := os.WriteFile(policy, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctxPath := effortRouteContext(t, `{"reasons":["foundational-invariants"],"rationale":"catalog test"}`)
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRouteDispatch(context.Background(), []string{"--policy=" + policy, "--role=deep-execution", "--context-file=" + ctxPath})
+		})
+		if code != 0 {
+			t.Fatalf("code=%d, output=%s", code, out)
+		}
+		var got routing.ReasoningDecision
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Profile.Model != "gpt-6.4-astra" || got.Profile.ReasoningEffort != "persistent" || got.Profile.MinimumCodexVersion != "0.185.0" {
+			t.Fatalf("profile = %+v", got.Profile)
+		}
+	})
+
+	t.Run("unknown-required-capability-fails-closed", func(t *testing.T) {
+		policy := filepath.Join(t.TempDir(), "routing.yaml")
+		body := `dispatch:
+  required_capabilities: [dispatch_models, unknown_cap_xyz]
+  roles: {planning: astra}
+  tiers:
+    astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: high}
+`
+		if err := os.WriteFile(policy, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRouteDispatch(context.Background(), []string{"--policy=" + policy, "--role=planning"})
+		})
+		if code != 2 || len(out) != 0 {
+			t.Fatalf("code=%d, want 2; output=%s", code, out)
+		}
+	})
+
+	t.Run("forbidden-fallback-fails-closed", func(t *testing.T) {
+		policy := filepath.Join(t.TempDir(), "routing.yaml")
+		body := `dispatch:
+  models:
+    gpt-6.3-astra: {lab: openai, backend: codex, efforts: [low, medium, high, xhigh], status: active}
+    gpt-6.2-sol:   {lab: openai, backend: codex, status: forbidden}
+  roles: {planning: astra}
+  tiers:
+    astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: high, fallbacks: [bad]}
+    bad:   {backend: codex, model: gpt-6.2-sol, reasoning_effort: high}
+`
+		if err := os.WriteFile(policy, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out := captureRouteStdout(t, func() int {
+			return cmdRouteDispatch(context.Background(), []string{"--policy=" + policy, "--role=planning"})
+		})
+		if code != 2 || len(out) != 0 {
+			t.Fatalf("code=%d, want 2; output=%s", code, out)
+		}
+	})
+}

@@ -49,7 +49,13 @@ type PhaseConfig struct {
 
 // DispatchConfig holds Codex CLI dispatch tier routing.
 type DispatchConfig struct {
-	EffortFloors map[string]string `yaml:"effort_floors"`
+	// RequiredCapabilities lists routing feature tokens the loaded ic binary
+	// must support; unknown tokens fail config load cleanly.
+	RequiredCapabilities []string `yaml:"required_capabilities"`
+	// Models is the optional declarative model catalog (lab, backend, efforts,
+	// min_cli, status). When absent/empty, legacy built-in tables are used.
+	Models       map[string]ModelCatalogEntry `yaml:"models"`
+	EffortFloors map[string]string            `yaml:"effort_floors"`
 	// EffortFloorExemptions maps a requested role to floor reasons that do not
 	// raise its candidates' effort. The reasons still classify the decision.
 	EffortFloorExemptions map[string][]string `yaml:"effort_floor_exemptions"`
@@ -173,6 +179,12 @@ func LoadConfig(routingPath, rolesPath string) (*Config, error) {
 		// Non-fatal: safety floors are a progressive enhancement
 	}
 
+	if err := cfg.validateRequiredCapabilities(); err != nil {
+		return nil, err
+	}
+	if err := cfg.validateModelCatalog(); err != nil {
+		return nil, err
+	}
 	if err := cfg.validateFrontierModels(); err != nil {
 		return nil, err
 	}
@@ -210,8 +222,14 @@ func (c *Config) validateEffortFloors() error {
 		if !slices.Contains(effortLevels, minimum) {
 			return fmt.Errorf("dispatch.role_effort_minimums entry %q: unknown effort %q", role, minimum)
 		}
-		if p, ok := c.Dispatch.Tiers[ref]; ok && slices.Index(effortLevels, p.ReasoningEffort) < slices.Index(effortLevels, minimum) {
-			return fmt.Errorf("dispatch.role_effort_minimums entry %q: tier %q declares effort %q, below the minimum %q", role, ref, p.ReasoningEffort, minimum)
+		if p, ok := c.Dispatch.Tiers[ref]; ok {
+			if id, err := NewResolver(c).CanonicalModelIdentity(p.Model); err == nil {
+				p.ModelIdentity = id
+			}
+			order, _ := c.effortOrder(p)
+			if !effortMeetsThreshold(p.ReasoningEffort, minimum, order) {
+				return fmt.Errorf("dispatch.role_effort_minimums entry %q: tier %q declares effort %q, below the minimum %q", role, ref, p.ReasoningEffort, minimum)
+			}
 		}
 	}
 	return nil
@@ -239,7 +257,7 @@ func (c *Config) validateFrontierModels() error {
 		if err != nil {
 			return fmt.Errorf("reasoning.frontier_models entry %q: %w", m, err)
 		}
-		if modelLab(id) == "" {
+		if c.modelLab(id) == "" {
 			// Defensive: given the current prefix lists, CanonicalModelIdentity
 			// only ever returns gpt-/claude-/kimi(-|/)/gemini- identities, all of which
 			// modelLab already recognizes, so this branch is unreachable today.

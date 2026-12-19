@@ -134,6 +134,12 @@ func (r *Resolver) ResolveDecision(role, producer, policyProfile string, c Decis
 	if d.ClassificationReasons == nil {
 		d.ClassificationReasons = []string{}
 	}
+	if err := r.cfg.validateRequiredCapabilities(); err != nil {
+		return d, err
+	}
+	if err := r.cfg.validateModelCatalog(); err != nil {
+		return d, err
+	}
 	if err := r.cfg.validateEffortFloors(); err != nil {
 		return d, err
 	}
@@ -255,7 +261,7 @@ func (r *Resolver) ResolveDecision(role, producer, policyProfile string, c Decis
 			return d, fmt.Errorf("incomplete profile %q", candidate.ProfileRef)
 		}
 		if override != nil {
-			order, known := effortOrder(candidate.Profile)
+			order, known := cfg.effortOrder(candidate.Profile)
 			if !known || !slices.Contains(order, override.Requested) {
 				reason = "unsupported_adapter"
 			} else {
@@ -266,7 +272,7 @@ func (r *Resolver) ResolveDecision(role, producer, policyProfile string, c Decis
 			}
 		}
 		before := candidate.Profile.ReasoningEffort
-		profile, raisedBy, effortErr := applyEffortFloor(candidate.Profile, floorReasons, cfg.Dispatch.EffortFloors)
+		profile, raisedBy, effortErr := cfg.applyEffortFloor(candidate.Profile, floorReasons, cfg.Dispatch.EffortFloors)
 		if effortErr != nil {
 			reason = "unsupported_adapter"
 		} else {
@@ -279,8 +285,11 @@ func (r *Resolver) ResolveDecision(role, producer, policyProfile string, c Decis
 			final := candidate.Profile.ReasoningEffort
 			override.FinalEffort = &final
 		}
-		if reason == "" && minimum != "" && slices.Index(effortLevels, candidate.Profile.ReasoningEffort) < slices.Index(effortLevels, minimum) {
-			reason = "below_role_minimum"
+		if reason == "" && minimum != "" {
+			order, _ := cfg.effortOrder(candidate.Profile)
+			if !effortMeetsThreshold(candidate.Profile.ReasoningEffort, minimum, order) {
+				reason = "below_role_minimum"
+			}
 		}
 		if reason != "" {
 			d.Excluded = append(d.Excluded, ExcludedDispatchCandidate{candidate, reason})

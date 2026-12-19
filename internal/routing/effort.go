@@ -89,10 +89,55 @@ func effortOrder(profile DispatchProfile) ([]string, bool) {
 	return order, ok
 }
 
+// effortMeetsThreshold reports whether effort is at least threshold.
+// When order is non-empty (the profile's lowest->highest ladder), ranking uses
+// that ladder so top-of-ladder efforts such as "persistent" (or any custom
+// catalog level placed above threshold) rank consistently above threshold
+// across effort_floors and role_effort_minimums. When order is empty (e.g. a
+// backend without a declared ladder), it falls back to effortRanks.
+func effortMeetsThreshold(effort, threshold string, order []string) bool {
+	threshRank := slices.Index(effortRanks, threshold)
+	if threshRank < 0 || effort == "" {
+		return false
+	}
+	if len(order) > 0 {
+		eIdx := slices.Index(order, effort)
+		if eIdx < 0 {
+			return false
+		}
+		if tIdx := slices.Index(order, threshold); tIdx >= 0 {
+			return eIdx >= tIdx
+		}
+		for j := 0; j <= eIdx; j++ {
+			if r := slices.Index(effortRanks, order[j]); r >= threshRank {
+				return true
+			}
+		}
+		return false
+	}
+	return slices.Index(effortRanks, effort) >= threshRank
+}
+
+func minimumEffortIndex(order []string, floor string) int {
+	if slices.Index(effortRanks, floor) < 0 {
+		return -1
+	}
+	for i, effort := range order {
+		if effortMeetsThreshold(effort, floor, order) {
+			return i
+		}
+	}
+	return -1
+}
+
 // applyEffortFloor is atomic: a single unrepresentable floor returns the original
 // profile and no successful raise reasons, even if other floors were satisfiable.
 func applyEffortFloor(profile DispatchProfile, reasons []string, floors map[string]string) (DispatchProfile, []string, error) {
 	order, known := effortOrder(profile)
+	return applyEffortFloorWithOrder(profile, reasons, floors, order, known)
+}
+
+func applyEffortFloorWithOrder(profile DispatchProfile, reasons []string, floors map[string]string, order []string, known bool) (DispatchProfile, []string, error) {
 	current := slices.Index(order, profile.ReasoningEffort)
 	target := current
 	var raisedBy []string
@@ -104,16 +149,7 @@ func applyEffortFloor(profile DispatchProfile, reasons []string, floors map[stri
 		if !known || current < 0 {
 			return profile, nil, fmt.Errorf("unsupported_adapter: %s/%s effort %q", profile.Backend, profile.ModelIdentity, profile.ReasoningEffort)
 		}
-		threshold := slices.Index(effortRanks, floor)
-		minimum := -1
-		if threshold >= 0 {
-			for i, effort := range order {
-				if slices.Index(effortRanks, effort) >= threshold {
-					minimum = i
-					break
-				}
-			}
-		}
+		minimum := minimumEffortIndex(order, floor)
 		if minimum < 0 {
 			return profile, nil, fmt.Errorf("unsupported_adapter: %s/%s cannot enforce floor %q", profile.Backend, profile.ModelIdentity, floor)
 		}

@@ -64,6 +64,11 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if r.cfg != nil && r.cfg.hasModelCatalog() {
+		if _, ok := r.cfg.lookupCatalogModel(expanded); ok {
+			return expanded, nil
+		}
+	}
 	if knownModelFamily(expanded) {
 		return expanded, nil
 	}
@@ -89,6 +94,12 @@ func knownModelFamily(identity string) bool {
 // configured aliases and removes all same-model validators, including fallbacks.
 // Legacy tier resolution remains unchanged for model-only consumers.
 func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (ResolvedDispatch, error) {
+	if err := r.cfg.validateRequiredCapabilities(); err != nil {
+		return ResolvedDispatch{}, err
+	}
+	if err := r.cfg.validateModelCatalog(); err != nil {
+		return ResolvedDispatch{}, err
+	}
 	resolved, ok := r.ResolveDispatchRole(role)
 	if !ok {
 		return ResolvedDispatch{}, fmt.Errorf("role %q: no dispatch profile found", role)
@@ -124,10 +135,22 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		}
 		candidate.Profile.Model = model
 		identity, err := r.CanonicalModelIdentity(model)
-		if err != nil && (review || producer != "") {
+		if err != nil && (review || producer != "" || r.cfg.hasModelCatalog()) {
 			return ResolvedDispatch{}, fmt.Errorf("profile %q: %w", candidate.ProfileRef, err)
 		}
 		candidate.Profile.ModelIdentity = identity
+		if r.cfg.hasModelCatalog() {
+			entry, ok := r.cfg.lookupCatalogModel(identity)
+			if !ok {
+				return ResolvedDispatch{}, fmt.Errorf("profile %q: model %q resolves to %q, which is not declared in dispatch.models", candidate.ProfileRef, candidate.Profile.Model, identity)
+			}
+			if entry.Status == ModelStatusForbidden {
+				return ResolvedDispatch{}, fmt.Errorf("profile %q: model %q resolves to forbidden model %q", candidate.ProfileRef, candidate.Profile.Model, identity)
+			}
+			if candidate.Profile.Backend == "codex" && entry.MinCLI != "" {
+				candidate.Profile.MinimumCodexVersion = stricterCLIVersion(candidate.Profile.MinimumCodexVersion, entry.MinCLI)
+			}
+		}
 		if candidate.Profile.Role == "" {
 			candidate.Profile.Role = role
 		}
@@ -141,7 +164,7 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		// A Gemini producer is never reviewed by any Google seat, not only the
 		// same model: the Gemini line is one lab's output, and the review tool
 		// treats lab independence as the point for it.
-		if producer != "" && modelLab(resolved.ProducerModel) == "google" && modelLab(identity) == "google" {
+		if producer != "" && r.cfg.modelLab(resolved.ProducerModel) == "google" && r.cfg.modelLab(identity) == "google" {
 			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
 			if i == 0 {
 				resolved.FallbackReason = "producer_lab_conflict"
@@ -200,19 +223,21 @@ func modelLab(identity string) string {
 // same-lab seat. Non-frontier labs keep their policy position. Policy order is
 // otherwise preserved, and a nil reorder means the order did not change.
 func (r *Resolver) crossLabFirst(eligible []DispatchCandidate, producerModel string) ([]DispatchCandidate, *CandidateReorder) {
-	producerLab := modelLab(producerModel)
+	producerLab := r.cfg.modelLab(producerModel)
 	if producerLab == "" {
 		return eligible, nil
 	}
 	frontierLabs := map[string]bool{}
 	for _, m := range r.cfg.Reasoning.FrontierModels {
-		if id, err := r.CanonicalModelIdentity(m); err == nil && modelLab(id) != "" {
-			frontierLabs[modelLab(id)] = true
+		if id, err := r.CanonicalModelIdentity(m); err == nil {
+			if lab := r.cfg.modelLab(id); lab != "" {
+				frontierLabs[lab] = true
+			}
 		}
 	}
 	var first, rest []DispatchCandidate
 	for _, c := range eligible {
-		lab := modelLab(c.Profile.ModelIdentity)
+		lab := r.cfg.modelLab(c.Profile.ModelIdentity)
 		if lab != producerLab && frontierLabs[lab] {
 			first = append(first, c)
 		} else {
