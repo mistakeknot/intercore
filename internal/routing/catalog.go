@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Model catalog statuses declared in dispatch.models.<id>.status.
@@ -26,6 +28,60 @@ type ModelCatalogEntry struct {
 	Efforts []string `yaml:"efforts,omitempty" json:"efforts,omitempty"`
 	MinCLI  string   `yaml:"min_cli,omitempty" json:"min_cli,omitempty"`
 	Status  string   `yaml:"status" json:"status"`
+}
+
+// UnmarshalYAML rejects unknown fields inside a dispatch.models.<id> entry
+// (such as misspelled `min_clii` or `effort`) while leaving the outer routing
+// Config tolerant of keys owned by other Clavain subsystems.
+func (e *ModelCatalogEntry) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("dispatch.models entry must be a YAML mapping")
+	}
+	if err := checkCatalogEntryMappingKeys(value); err != nil {
+		return err
+	}
+	type rawModelCatalogEntry ModelCatalogEntry
+	return value.Decode((*rawModelCatalogEntry)(e))
+}
+
+func checkCatalogEntryMappingKeys(node *yaml.Node) error {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		k := node.Content[i]
+		v := node.Content[i+1]
+		if k.Tag == "!!merge" || k.Value == "<<" {
+			target := v
+			if target.Kind == yaml.AliasNode && target.Alias != nil {
+				target = target.Alias
+			}
+			switch target.Kind {
+			case yaml.MappingNode:
+				if err := checkCatalogEntryMappingKeys(target); err != nil {
+					return err
+				}
+			case yaml.SequenceNode:
+				for _, item := range target.Content {
+					if item.Kind == yaml.AliasNode && item.Alias != nil {
+						item = item.Alias
+					}
+					if item.Kind == yaml.MappingNode {
+						if err := checkCatalogEntryMappingKeys(item); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			continue
+		}
+		switch k.Value {
+		case "lab", "backend", "efforts", "min_cli", "status":
+		default:
+			return fmt.Errorf("dispatch.models entry: unknown field %q (allowed: lab, backend, efforts, min_cli, status)", k.Value)
+		}
+	}
+	return nil
 }
 
 // CapabilitiesResponse is the JSON payload emitted by `ic route capabilities --json`.
@@ -49,21 +105,51 @@ func (c *Config) hasModelCatalog() bool {
 	return c != nil && len(c.Dispatch.Models) > 0
 }
 
-// lookupCatalogModel finds a model entry in dispatch.models by exact canonical
-// identity first, then by undated identity when a dated snapshot pin is used.
-func (c *Config) lookupCatalogModel(identity string) (ModelCatalogEntry, bool) {
-	if !c.hasModelCatalog() || identity == "" {
-		return ModelCatalogEntry{}, false
+// lookupCatalogEntry resolves a dispatched (alias-expanded, possibly dated)
+// model and its canonical (undated) identity against dispatch.models.
+// Exact matches take precedence over undated matches; if either the exact
+// entry or the canonical undated entry is marked forbidden, the forbidden
+// entry is returned so an explicitly forbidden dated pin (or forbidden family)
+// can never bypass enforcement via normalized-ID fallback.
+func (c *Config) lookupCatalogEntry(dispatchedModel, canonicalID string) (ModelCatalogEntry, string, bool) {
+	if !c.hasModelCatalog() {
+		return ModelCatalogEntry{}, "", false
 	}
-	if entry, ok := c.Dispatch.Models[identity]; ok {
-		return entry, true
+	var exactEntry ModelCatalogEntry
+	exactOK := false
+	if dispatchedModel != "" {
+		exactEntry, exactOK = c.Dispatch.Models[dispatchedModel]
 	}
-	if undated := snapshotSuffix.ReplaceAllString(identity, ""); undated != identity {
+	var canonEntry ModelCatalogEntry
+	canonOK := false
+	if canonicalID != "" && canonicalID != dispatchedModel {
+		canonEntry, canonOK = c.Dispatch.Models[canonicalID]
+	}
+	if exactOK && exactEntry.Status == ModelStatusForbidden {
+		return exactEntry, dispatchedModel, true
+	}
+	if canonOK && canonEntry.Status == ModelStatusForbidden {
+		return canonEntry, canonicalID, true
+	}
+	if exactOK {
+		return exactEntry, dispatchedModel, true
+	}
+	if canonOK {
+		return canonEntry, canonicalID, true
+	}
+	if undated := snapshotSuffix.ReplaceAllString(dispatchedModel, ""); undated != "" && undated != dispatchedModel && undated != canonicalID {
 		if entry, ok := c.Dispatch.Models[undated]; ok {
-			return entry, true
+			return entry, undated, true
 		}
 	}
-	return ModelCatalogEntry{}, false
+	return ModelCatalogEntry{}, "", false
+}
+
+// lookupCatalogModel finds a model entry in dispatch.models by exact identity
+// first, then by undated identity when a dated snapshot pin is used.
+func (c *Config) lookupCatalogModel(identity string) (ModelCatalogEntry, bool) {
+	entry, _, ok := c.lookupCatalogEntry(identity, snapshotSuffix.ReplaceAllString(identity, ""))
+	return entry, ok
 }
 
 // validateRequiredCapabilities fails closed if the policy asks for any routing
@@ -109,6 +195,13 @@ func (c *Config) validateModelCatalog() error {
 		if strings.TrimSpace(entry.Lab) == "" || strings.TrimSpace(entry.Lab) != entry.Lab {
 			return fmt.Errorf("dispatch.models[%q]: lab is required", id)
 		}
+		normalizedLab := strings.ToLower(entry.Lab)
+		if !slices.Contains(canonicalLabs, normalizedLab) {
+			return fmt.Errorf("dispatch.models[%q]: unsupported lab %q (must be one of: %s)", id, entry.Lab, strings.Join(canonicalLabs, ", "))
+		}
+		if builtInLab := modelLab(snapshotSuffix.ReplaceAllString(id, "")); builtInLab != "" && normalizedLab != builtInLab {
+			return fmt.Errorf("dispatch.models[%q]: lab %q contradicts built-in family lab %q", id, entry.Lab, builtInLab)
+		}
 		if strings.TrimSpace(entry.Backend) == "" || strings.TrimSpace(entry.Backend) != entry.Backend {
 			return fmt.Errorf("dispatch.models[%q]: backend is required", id)
 		}
@@ -127,6 +220,9 @@ func (c *Config) validateModelCatalog() error {
 		for _, effort := range entry.Efforts {
 			if strings.TrimSpace(effort) == "" || strings.TrimSpace(effort) != effort {
 				return fmt.Errorf("dispatch.models[%q]: empty or padded effort in efforts ladder", id)
+			}
+			if strings.ToLower(effort) != effort {
+				return fmt.Errorf("dispatch.models[%q]: effort %q in efforts ladder must be lowercase", id, effort)
 			}
 			if seenEfforts[effort] {
 				return fmt.Errorf("dispatch.models[%q]: duplicate effort %q in efforts ladder", id, effort)
@@ -154,47 +250,183 @@ func (c *Config) validateModelCatalog() error {
 		if strings.TrimSpace(profile.Model) == "" {
 			return fmt.Errorf("dispatch.tiers[%q]: empty model (must reference a model declared in dispatch.models)", tierName)
 		}
+		if profile.MinimumCodexVersion != "" {
+			if _, ok := parseCLIVersion(profile.MinimumCodexVersion); !ok {
+				return fmt.Errorf("dispatch.tiers[%q]: invalid minimum_codex_version %q (expected dotted numeric version)", tierName, profile.MinimumCodexVersion)
+			}
+		}
+		dispatched, err := r.resolveDispatchedModel(profile.Model)
+		if err != nil {
+			return fmt.Errorf("dispatch.tiers[%q]: %w", tierName, err)
+		}
 		id, err := r.CanonicalModelIdentity(profile.Model)
 		if err != nil {
 			return fmt.Errorf("dispatch.tiers[%q]: %w", tierName, err)
 		}
-		entry, ok := c.lookupCatalogModel(id)
+		entry, matchedKey, ok := c.lookupCatalogEntry(dispatched, id)
 		if !ok {
 			return fmt.Errorf("dispatch.tiers[%q]: model %q resolves to %q, which is not declared in dispatch.models", tierName, profile.Model, id)
 		}
 		if entry.Status == ModelStatusForbidden {
-			return fmt.Errorf("dispatch.tiers[%q]: model %q resolves to forbidden model %q", tierName, profile.Model, id)
+			return fmt.Errorf("dispatch.tiers[%q]: model %q resolves to forbidden model %q", tierName, profile.Model, matchedKey)
+		}
+		if profile.ReasoningEffort != "" {
+			checkProfile := profile
+			checkProfile.Model = dispatched
+			checkProfile.ModelIdentity = id
+			if order, known := c.effortOrder(checkProfile); known && !slices.Contains(order, checkProfile.ReasoningEffort) {
+				return fmt.Errorf("dispatch.tiers[%q]: reasoning_effort %q is not in dispatch.models[%q] efforts ladder %v", tierName, profile.ReasoningEffort, matchedKey, order)
+			}
 		}
 	}
 
 	for _, m := range c.Reasoning.FrontierModels {
+		dispatched, err := r.resolveDispatchedModel(m)
+		if err != nil {
+			return fmt.Errorf("reasoning.frontier_models entry %q: %w", m, err)
+		}
 		id, err := r.CanonicalModelIdentity(m)
 		if err != nil {
 			return fmt.Errorf("reasoning.frontier_models entry %q: %w", m, err)
 		}
-		entry, ok := c.lookupCatalogModel(id)
+		entry, matchedKey, ok := c.lookupCatalogEntry(dispatched, id)
 		if !ok {
 			return fmt.Errorf("reasoning.frontier_models entry %q resolves to %q, which is not declared in dispatch.models", m, id)
 		}
 		if entry.Status == ModelStatusForbidden {
-			return fmt.Errorf("reasoning.frontier_models entry %q resolves to forbidden model %q", m, id)
+			return fmt.Errorf("reasoning.frontier_models entry %q resolves to forbidden model %q", m, matchedKey)
+		}
+	}
+
+	if err := r.validateSubagentForbiddenModels(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (r *Resolver) validateSubagentModelNotForbidden(field, rawModel string) error {
+	trimmed := strings.TrimSpace(rawModel)
+	if trimmed == "" || trimmed == "inherit" {
+		return nil
+	}
+	dispatched, err := r.resolveDispatchedModel(trimmed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	undated := snapshotSuffix.ReplaceAllString(dispatched, "")
+	entry, matchedKey, ok := r.cfg.lookupCatalogEntry(dispatched, undated)
+	if ok && entry.Status == ModelStatusForbidden {
+		return fmt.Errorf("%s: model %q resolves to forbidden model %q", field, rawModel, matchedKey)
+	}
+	return nil
+}
+
+// validateSubagentForbiddenModels enforces status: forbidden across subagent
+// defaults, phase mappings, per-agent overrides, and complexity overrides
+// whenever dispatch.models is present, while leaving undeclared short tier
+// names (e.g. sonnet, haiku, opus, fable) permitted unless aliased to a
+// forbidden catalog model.
+func (r *Resolver) validateSubagentForbiddenModels() error {
+	c := r.cfg
+	if err := r.validateSubagentModelNotForbidden("subagents.defaults.model", c.Subagents.Defaults.Model); err != nil {
+		return err
+	}
+	defCats := make([]string, 0, len(c.Subagents.Defaults.Categories))
+	for cat := range c.Subagents.Defaults.Categories {
+		defCats = append(defCats, cat)
+	}
+	sort.Strings(defCats)
+	for _, cat := range defCats {
+		if err := r.validateSubagentModelNotForbidden(fmt.Sprintf("subagents.defaults.categories[%q]", cat), c.Subagents.Defaults.Categories[cat]); err != nil {
+			return err
+		}
+	}
+
+	overrideKeys := make([]string, 0, len(c.Subagents.Overrides))
+	for agent := range c.Subagents.Overrides {
+		overrideKeys = append(overrideKeys, agent)
+	}
+	sort.Strings(overrideKeys)
+	for _, agent := range overrideKeys {
+		if err := r.validateSubagentModelNotForbidden(fmt.Sprintf("subagents.overrides[%q]", agent), c.Subagents.Overrides[agent]); err != nil {
+			return err
+		}
+	}
+
+	phaseKeys := make([]string, 0, len(c.Subagents.Phases))
+	for phase := range c.Subagents.Phases {
+		phaseKeys = append(phaseKeys, phase)
+	}
+	sort.Strings(phaseKeys)
+	for _, phase := range phaseKeys {
+		pc := c.Subagents.Phases[phase]
+		if err := r.validateSubagentModelNotForbidden(fmt.Sprintf("subagents.phases[%q].model", phase), pc.Model); err != nil {
+			return err
+		}
+		cats := make([]string, 0, len(pc.Categories))
+		for cat := range pc.Categories {
+			cats = append(cats, cat)
+		}
+		sort.Strings(cats)
+		for _, cat := range cats {
+			if err := r.validateSubagentModelNotForbidden(fmt.Sprintf("subagents.phases[%q].categories[%q]", phase, cat), pc.Categories[cat]); err != nil {
+				return err
+			}
+		}
+	}
+
+	compKeys := make([]string, 0, len(c.Complexity.Overrides))
+	for tier := range c.Complexity.Overrides {
+		compKeys = append(compKeys, tier)
+	}
+	sort.Strings(compKeys)
+	for _, tier := range compKeys {
+		if err := r.validateSubagentModelNotForbidden(fmt.Sprintf("complexity.overrides[%q].subagent_model", tier), c.Complexity.Overrides[tier].SubagentModel); err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-// modelLab resolves the lab for a canonical model identity, consulting
-// dispatch.models first when present and falling back to built-in family
-// prefixes for uncataloged external identities (such as producer identities)
-// or legacy policies without dispatch.models.
-func (c *Config) modelLab(identity string) string {
+// isForbiddenSubagentModel reports whether rawModel (directly, stripped of
+// decorations/snapshot suffix, or through dispatch.model_aliases) resolves to
+// a forbidden entry in dispatch.models. Undeclared short names (e.g. sonnet,
+// haiku) return false unless aliased to a forbidden model.
+func (r *Resolver) isForbiddenSubagentModel(rawModel string) bool {
+	if r == nil || r.cfg == nil || !r.cfg.hasModelCatalog() {
+		return false
+	}
+	trimmed := strings.TrimSpace(rawModel)
+	if trimmed == "" || trimmed == "inherit" {
+		return false
+	}
+	dispatched, err := r.resolveDispatchedModel(trimmed)
+	if err != nil {
+		return true
+	}
+	undated := snapshotSuffix.ReplaceAllString(dispatched, "")
+	entry, _, ok := r.cfg.lookupCatalogEntry(dispatched, undated)
+	return ok && entry.Status == ModelStatusForbidden
+}
+
+// modelLabFor resolves the lab for a model, consulting dispatch.models first
+// (exact dispatched model then canonical undated identity) when present and
+// falling back to built-in family prefixes for uncataloged external identities
+// (such as producer identities) or legacy policies without dispatch.models.
+func (c *Config) modelLabFor(dispatchedModel, canonicalID string) string {
 	if c != nil && c.hasModelCatalog() {
-		if entry, ok := c.lookupCatalogModel(identity); ok {
+		if entry, _, ok := c.lookupCatalogEntry(dispatchedModel, canonicalID); ok {
 			return strings.ToLower(strings.TrimSpace(entry.Lab))
 		}
 	}
-	return modelLab(identity)
+	return modelLab(canonicalID)
+}
+
+// modelLab resolves the lab for a canonical model identity.
+func (c *Config) modelLab(identity string) string {
+	return c.modelLabFor(identity, identity)
 }
 
 // effortOrder resolves the effort ladder for a profile. When dispatch.models
@@ -206,7 +438,7 @@ func (c *Config) effortOrder(profile DispatchProfile) ([]string, bool) {
 	if c == nil || !c.hasModelCatalog() {
 		return effortOrder(profile)
 	}
-	entry, ok := c.lookupCatalogModel(profile.ModelIdentity)
+	entry, _, ok := c.lookupCatalogEntry(profile.Model, profile.ModelIdentity)
 	if !ok || entry.Backend != profile.Backend || len(entry.Efforts) == 0 {
 		return nil, false
 	}
@@ -268,7 +500,8 @@ func compareCLIVersion(a, b string) (int, bool) {
 }
 
 // stricterCLIVersion returns the stricter (higher) minimum CLI version between
-// a tier override and a catalog default.
+// a tier override and a catalog default. If the tier version is unparsable
+// while the catalog version is valid, the catalog default wins.
 func stricterCLIVersion(tierVersion, catalogVersion string) string {
 	if catalogVersion == "" {
 		return tierVersion
@@ -280,6 +513,9 @@ func stricterCLIVersion(tierVersion, catalogVersion string) string {
 		if cmp >= 0 {
 			return tierVersion
 		}
+		return catalogVersion
+	}
+	if _, ok := parseCLIVersion(catalogVersion); ok {
 		return catalogVersion
 	}
 	return tierVersion

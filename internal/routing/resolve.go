@@ -103,6 +103,10 @@ func (r *Resolver) ResolveModelDetailed(opts ResolveOpts, artifact *CalibrationA
 	case artifact.metadata.SchemaVersion != nil && *artifact.metadata.SchemaVersion == 1:
 		metadata.Disposition = "static"
 		metadata.FallbackReason = stringPointer("schema_1_diagnostic_only")
+	case mode == "enforce" && r.isForbiddenSubagentModel(recommended):
+		metadata.Disposition = "static"
+		metadata.FallbackReason = stringPointer("forbidden_model")
+		metadata.Exclusions = append(metadata.Exclusions, CalibrationExclusion{Scope: "model", Reason: "forbidden_model"})
 	case mode == "enforce":
 		metadata.Disposition = "applied"
 		selected = recommended
@@ -224,6 +228,12 @@ func (r *Resolver) resolveStaticModel(opts ResolveOpts) (string, bool) {
 }
 
 func (r *Resolver) finalizeModel(opts ResolveOpts, result string) string {
+	// Reject forbidden models before any fallback or safety floor clamping can
+	// rewrite them, protecting in-memory Config callers in addition to LoadConfig.
+	if r.isForbiddenSubagentModel(result) {
+		return ""
+	}
+
 	// Fable-window fallback: fable resolves only while the window is open;
 	// otherwise degrade to opus (fail-closed, never below today's tier).
 	if result == "fable" && !fableWindowOpen() {
@@ -233,6 +243,11 @@ func (r *Resolver) finalizeModel(opts ResolveOpts, result string) string {
 	// Safety floor clamping
 	if opts.Agent != "" {
 		result = r.applyFloor(opts.Agent, result)
+	}
+
+	// Also reject if fallback or floor clamping landed on a forbidden model.
+	if r.isForbiddenSubagentModel(result) {
+		return ""
 	}
 
 	return result
@@ -253,17 +268,9 @@ func (r *Resolver) ResolveDispatchTier(tier string) string {
 		if err := r.cfg.validateModelCatalog(); err != nil {
 			return ""
 		}
-		model, err := r.expandModelAlias(resolved.Profile.Model)
+		model, err := r.resolveDispatchedModel(resolved.Profile.Model)
 		if err != nil {
 			return ""
-		}
-		undated := snapshotSuffix.ReplaceAllString(model, "")
-		pinned, err := r.expandModelAlias(undated)
-		if err != nil {
-			return ""
-		}
-		if pinned != undated {
-			model = pinned
 		}
 		return model
 	}

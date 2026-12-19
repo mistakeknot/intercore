@@ -223,7 +223,11 @@ func (c *Config) validateEffortFloors() error {
 			return fmt.Errorf("dispatch.role_effort_minimums entry %q: unknown effort %q", role, minimum)
 		}
 		if p, ok := c.Dispatch.Tiers[ref]; ok {
-			if id, err := NewResolver(c).CanonicalModelIdentity(p.Model); err == nil {
+			r := NewResolver(c)
+			if dispatched, err := r.resolveDispatchedModel(p.Model); err == nil {
+				p.Model = dispatched
+			}
+			if id, err := r.CanonicalModelIdentity(p.Model); err == nil {
 				p.ModelIdentity = id
 			}
 			order, _ := c.effortOrder(p)
@@ -253,11 +257,12 @@ func (c *Config) roleEffortMinimum(roles ...string) string {
 func (c *Config) validateFrontierModels() error {
 	r := NewResolver(c)
 	for _, m := range c.Reasoning.FrontierModels {
+		dispatched, _ := r.resolveDispatchedModel(m)
 		id, err := r.CanonicalModelIdentity(m)
 		if err != nil {
 			return fmt.Errorf("reasoning.frontier_models entry %q: %w", m, err)
 		}
-		if c.modelLab(id) == "" {
+		if c.modelLabFor(dispatched, id) == "" {
 			// Defensive: given the current prefix lists, CanonicalModelIdentity
 			// only ever returns gpt-/claude-/kimi(-|/)/gemini- identities, all of which
 			// modelLab already recognizes, so this branch is unreachable today.

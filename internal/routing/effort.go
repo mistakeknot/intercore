@@ -93,17 +93,20 @@ func effortOrder(profile DispatchProfile) ([]string, bool) {
 // When order is non-empty (the profile's lowest->highest ladder), ranking uses
 // that ladder so top-of-ladder efforts such as "persistent" (or any custom
 // catalog level placed above threshold) rank consistently above threshold
-// across effort_floors and role_effort_minimums. When order is empty (e.g. a
-// backend without a declared ladder), it falls back to effortRanks.
+// across effort_floors and role_effort_minimums. Efforts outside the ladder
+// (or when no ladder is declared) fall back to standard effortLevels so
+// non-catalog policies preserve global ranking while profile-only efforts
+// such as "persistent" stay rejected on adapters whose ladder does not
+// declare them (#78 invariant A3).
 func effortMeetsThreshold(effort, threshold string, order []string) bool {
-	threshRank := slices.Index(effortRanks, threshold)
+	threshRank := slices.Index(effortLevels, threshold)
 	if threshRank < 0 || effort == "" {
 		return false
 	}
 	if len(order) > 0 {
 		eIdx := slices.Index(order, effort)
 		if eIdx < 0 {
-			return false
+			return slices.Index(effortLevels, effort) >= threshRank
 		}
 		if tIdx := slices.Index(order, threshold); tIdx >= 0 {
 			return eIdx >= tIdx
@@ -115,15 +118,19 @@ func effortMeetsThreshold(effort, threshold string, order []string) bool {
 		}
 		return false
 	}
-	return slices.Index(effortRanks, effort) >= threshRank
+	return slices.Index(effortLevels, effort) >= threshRank
 }
 
+// minimumEffortIndex returns the lowest index in order naming a standard
+// effortLevels value that meets or exceeds floor. Profile-only levels such as
+// "persistent" are never selected as automatic floor-raise targets (#78).
 func minimumEffortIndex(order []string, floor string) int {
-	if slices.Index(effortRanks, floor) < 0 {
+	threshRank := slices.Index(effortLevels, floor)
+	if threshRank < 0 {
 		return -1
 	}
 	for i, effort := range order {
-		if effortMeetsThreshold(effort, floor, order) {
+		if r := slices.Index(effortLevels, effort); r >= threshRank {
 			return i
 		}
 	}
@@ -148,6 +155,9 @@ func applyEffortFloorWithOrder(profile DispatchProfile, reasons []string, floors
 		}
 		if !known || current < 0 {
 			return profile, nil, fmt.Errorf("unsupported_adapter: %s/%s effort %q", profile.Backend, profile.ModelIdentity, profile.ReasoningEffort)
+		}
+		if effortMeetsThreshold(profile.ReasoningEffort, floor, order) {
+			continue
 		}
 		minimum := minimumEffortIndex(order, floor)
 		if minimum < 0 {

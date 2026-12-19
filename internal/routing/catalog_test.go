@@ -128,7 +128,7 @@ dispatch:
 func TestCatalogDrivenLaddersUnknownModelAndFable(t *testing.T) {
 	p := writePolicyFile(t, `
 reasoning:
-  frontier_models: [openai_frontier, claude-fable-5-2, acme_frontier]
+  frontier_models: [openai_frontier, claude-fable-5-2, local_frontier]
   frontier_reasons: [foundational-invariants, broad-consequences]
   dual_review_reasons: [foundational-invariants]
 dispatch:
@@ -145,9 +145,9 @@ dispatch:
       backend: claude
       efforts: [medium, high]
       status: active
-    acme-frontier-1:
-      lab: acme
-      backend: acmecli
+    local-frontier-1:
+      lab: local
+      backend: localcli
       efforts: [low, medium, high, xhigh]
       status: active
     gpt-6.2-astra:
@@ -156,24 +156,24 @@ dispatch:
       status: forbidden
   model_aliases:
     openai_frontier: gpt-6.4-astra
-    acme_frontier: acme-frontier-1
+    local_frontier: local-frontier-1
   effort_floors:
     foundational-invariants: high
   cross_lab_first: [plan-review]
   roles:
     frontier-planning: plan-astra
     one-shot-author: one-shot-fable
-    plan-review: review-acme
+    plan-review: review-local
   tiers:
     plan-astra:
       backend: codex
       model: openai_frontier
       reasoning_effort: medium
       service_tier: standard
-      fallbacks: [plan-acme]
-    plan-acme:
-      backend: acmecli
-      model: acme_frontier
+      fallbacks: [plan-local]
+    plan-local:
+      backend: localcli
+      model: local_frontier
       reasoning_effort: low
       service_tier: standard
     one-shot-fable:
@@ -181,9 +181,9 @@ dispatch:
       model: claude-fable-5-2
       reasoning_effort: medium
       service_tier: standard
-    review-acme:
-      backend: acmecli
-      model: acme_frontier
+    review-local:
+      backend: localcli
+      model: local_frontier
       reasoning_effort: medium
       service_tier: standard
       fallbacks: [plan-astra]
@@ -208,7 +208,7 @@ dispatch:
 		if d.Profile.MinimumCodexVersion != "0.185.0" {
 			t.Fatalf("MinimumCodexVersion = %q, want 0.185.0", d.Profile.MinimumCodexVersion)
 		}
-		if len(d.FallbackChain) != 1 || d.FallbackChain[0].Profile.Model != "acme-frontier-1" || d.FallbackChain[0].Profile.ReasoningEffort != "high" {
+		if len(d.FallbackChain) != 1 || d.FallbackChain[0].Profile.Model != "local-frontier-1" || d.FallbackChain[0].Profile.ReasoningEffort != "high" {
 			t.Fatalf("fallback chain = %+v", d.FallbackChain)
 		}
 	})
@@ -226,22 +226,22 @@ dispatch:
 		}
 	})
 
-	t.Run("custom-lab-cross-lab-independence", func(t *testing.T) {
-		// Producer is acme-frontier-1 (lab: acme); review-acme is excluded by
+	t.Run("local-lab-cross-lab-independence", func(t *testing.T) {
+		// Producer is local-frontier-1 (lab: local); review-local is excluded by
 		// producer_model_conflict and plan-astra (lab: openai) is selected.
-		d, err := r.ResolveDecision("plan-review", "acme-frontier-1", "", effortContext("foundational-invariants"))
+		d, err := r.ResolveDecision("plan-review", "local-frontier-1", "", effortContext("foundational-invariants"))
 		if err != nil {
 			t.Fatalf("ResolveDecision: %v", err)
 		}
 		if d.ProfileRef != "plan-astra" || d.Profile.Model != "gpt-6.4-astra" {
 			t.Fatalf("decision = %+v", d)
 		}
-		// Producer is gpt-6.4-astra (lab: openai); review-acme (lab: acme) is another frontier lab!
+		// Producer is gpt-6.4-astra (lab: openai); review-local (lab: local) is another frontier lab!
 		d2, err := r.ResolveDecision("plan-review", "gpt-6.4-astra", "", effortContext("foundational-invariants"))
 		if err != nil {
 			t.Fatalf("ResolveDecision: %v", err)
 		}
-		if d2.ProfileRef != "review-acme" || d2.Profile.Model != "acme-frontier-1" || d2.Profile.ReasoningEffort != "high" {
+		if d2.ProfileRef != "review-local" || d2.Profile.Model != "local-frontier-1" || d2.Profile.ReasoningEffort != "high" {
 			t.Fatalf("decision = %+v", d2)
 		}
 	})
@@ -252,7 +252,7 @@ dispatch:
 		if err != nil {
 			t.Fatalf("ResolveDecision for forbidden producer: %v", err)
 		}
-		if d.ProducerModel != "gpt-6.2-astra" || d.ProfileRef != "review-acme" {
+		if d.ProducerModel != "gpt-6.2-astra" || d.ProfileRef != "review-local" {
 			t.Fatalf("decision = %+v", d)
 		}
 	})
@@ -718,4 +718,675 @@ dispatch:
 		}(i)
 	}
 	wg.Wait()
+}
+
+// Regression tests for Round 2 review findings (P2-1 through P2-5 and P3-1 through P3-4).
+
+// P2-1: Policies without dispatch.models must keep legacy global effortLevels
+// ranking for standard efforts outside a model's built-in ladder (e.g. Opus
+// xhigh vs role minimum high), while preserving all #78 invariants A1–A4.
+func TestP2_1_NonCatalogRoleEffortMinimumsAndPR78Invariants(t *testing.T) {
+	t.Run("non-catalog-standard-efforts-outside-builtin-ladder", func(t *testing.T) {
+		cases := []struct {
+			name, backend, model, effort, minimum string
+			wantPass                              bool
+		}{
+			{"opus-xhigh-vs-high", "claude", "claude-opus-5-5", "xhigh", "high", true},
+			{"opus-low-vs-low", "claude", "claude-opus-5-5", "low", "low", true},
+			{"opus-low-vs-medium-rejected", "claude", "claude-opus-5-5", "low", "medium", false},
+			{"sonnet-xhigh-vs-high", "claude", "claude-sonnet-5-5", "xhigh", "high", true},
+			{"kimi-medium-vs-medium", "kimi", "kimi-code/k3", "medium", "medium", true},
+			{"kimi-low-vs-medium-rejected", "kimi", "kimi-code/k3", "low", "medium", false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				p := writePolicyFile(t, `
+dispatch:
+  role_effort_minimums: {planning: `+tc.minimum+`}
+  roles: {planning: seat}
+  tiers:
+    seat: {backend: `+tc.backend+`, model: `+tc.model+`, reasoning_effort: `+tc.effort+`}
+`)
+				cfg, err := LoadConfig(p, "")
+				if tc.wantPass {
+					if err != nil {
+						t.Fatalf("LoadConfig failed: %v", err)
+					}
+					d, err := NewResolver(cfg).ResolveDecision("planning", "", "", DecisionContext{})
+					if err != nil || d.ProfileRef != "seat" || d.Profile.ReasoningEffort != tc.effort {
+						t.Fatalf("ResolveDecision = %+v, err=%v", d, err)
+					}
+				} else if err == nil {
+					t.Fatalf("expected LoadConfig to reject %s (%s < %s)", tc.name, tc.effort, tc.minimum)
+				}
+			})
+		}
+	})
+
+	t.Run("non-catalog-opus-xhigh-fallback-selected", func(t *testing.T) {
+		p := writePolicyFile(t, `
+reasoning:
+  frontier_models: [gpt-6.3-astra, claude-opus-5-5]
+dispatch:
+  role_effort_minimums: {validation: high}
+  roles: {validation: astra}
+  tiers:
+    astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: xhigh, fallbacks: [opus-xhigh]}
+    opus-xhigh: {backend: claude, model: claude-opus-5-5, reasoning_effort: xhigh}
+`)
+		cfg, err := LoadConfig(p, "")
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		d, err := NewResolver(cfg).ResolveDecision("validation", "gpt-6.3-astra", "", DecisionContext{})
+		if err != nil || d.ProfileRef != "opus-xhigh" || d.Profile.ReasoningEffort != "xhigh" {
+			t.Fatalf("expected opus-xhigh fallback to be selected, got %+v, err=%v", d, err)
+		}
+	})
+
+	t.Run("pr78-invariants-A1-A4-without-catalog", func(t *testing.T) {
+		// A1 & A2: exact gpt-6.3-astra persistent survives high/xhigh floor and role_effort_minimums.
+		pAstra := writePolicyFile(t, `
+reasoning:
+  frontier_models: [gpt-6.3-astra]
+  frontier_reasons: [foundational-invariants]
+dispatch:
+  effort_floors: {foundational-invariants: high}
+  role_effort_minimums: {deep-execution: xhigh}
+  roles: {deep-execution: astra}
+  tiers:
+    astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: persistent}
+`)
+		cfg, err := LoadConfig(pAstra, "")
+		if err != nil {
+			t.Fatalf("A2 LoadConfig failed: %v", err)
+		}
+		d, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", effortContext("foundational-invariants"))
+		if err != nil || d.Profile.ReasoningEffort != "persistent" {
+			t.Fatalf("A2 ResolveDecision failed: %+v, err=%v", d, err)
+		}
+
+		// A1 & A3: persistent is rejected on every non-Astra adapter under BOTH
+		// role_effort_minimums (even minimum=low) and effort floors.
+		for _, tc := range []struct{ backend, model string }{
+			{"codex", "gpt-6.3-sol"},
+			{"codex", "gpt-6.3-astra-pro"}, // A1: prefix must not match exact gpt-6.3-astra
+			{"codex", "gpt-6.2-astra"},
+			{"claude", "claude-opus-5-5"},
+			{"claude", "claude-sonnet-5-5"},
+			{"kimi", "kimi-code/k3"},
+			{"main", "gpt-6.3-astra"}, // backend: main has no ladder granting persistent
+		} {
+			t.Run("A3/"+tc.backend+"/"+tc.model, func(t *testing.T) {
+				pMin := writePolicyFile(t, `
+dispatch:
+  role_effort_minimums: {deep-execution: low}
+  roles: {deep-execution: seat}
+  tiers:
+    seat: {backend: `+tc.backend+`, model: `+tc.model+`, reasoning_effort: persistent}
+`)
+				if _, err := LoadConfig(pMin, ""); err == nil {
+					t.Fatalf("A3 violated: %s/%s persistent passed role_effort_minimums=low", tc.backend, tc.model)
+				}
+				pFloor := writePolicyFile(t, `
+reasoning:
+  frontier_reasons: [foundational-invariants]
+dispatch:
+  effort_floors: {foundational-invariants: high}
+  roles: {planning: seat}
+  tiers:
+    seat: {backend: `+tc.backend+`, model: `+tc.model+`, reasoning_effort: persistent}
+`)
+				cfgFloor, err := LoadConfig(pFloor, "")
+				if err != nil {
+					t.Fatalf("unexpected load error without role_effort_minimums: %v", err)
+				}
+				if _, err := NewResolver(cfgFloor).ResolveDecision("planning", "", "", effortContext("foundational-invariants")); err == nil {
+					t.Fatalf("A3 violated: %s/%s persistent passed effort floor", tc.backend, tc.model)
+				}
+			})
+		}
+
+		// A4: persistent is rejected as effort_override, effort_floors, and role_effort_minimums.
+		persistent := "persistent"
+		c := effortContext("foundational-invariants")
+		c.EffortOverride = &persistent
+		if _, err := NewResolver(cfg).ResolveDecision("deep-execution", "", "", c); err == nil {
+			t.Fatal("A4 violated: persistent accepted as effort_override")
+		}
+		pBadFloor := writePolicyFile(t, `
+reasoning: {frontier_reasons: [foundational-invariants]}
+dispatch:
+  effort_floors: {foundational-invariants: persistent}
+  roles: {deep-execution: astra}
+  tiers: {astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: persistent}}
+`)
+		if _, err := LoadConfig(pBadFloor, ""); err == nil {
+			t.Fatal("A4 violated: persistent accepted in effort_floors")
+		}
+		pBadMin := writePolicyFile(t, `
+dispatch:
+  role_effort_minimums: {deep-execution: persistent}
+  roles: {deep-execution: astra}
+  tiers: {astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: persistent}}
+`)
+		if _, err := LoadConfig(pBadMin, ""); err == nil {
+			t.Fatal("A4 violated: persistent accepted in role_effort_minimums")
+		}
+	})
+}
+
+// P2-2: Explicitly forbidden dated model cannot be dispatched via normalized-ID fallback.
+func TestP2_2_ForbiddenDatedModelNotDispatchableViaNormalizedFallback(t *testing.T) {
+	modelsBlock := `
+  models:
+    claude-haiku-4-5-20251001: {lab: anthropic, backend: claude, status: forbidden}
+    claude-haiku-4-5:          {lab: anthropic, backend: claude, efforts: [medium, high], status: active}
+`
+	for _, tc := range []struct {
+		name, yaml, want string
+	}{
+		{
+			name: "direct-dated-tier",
+			yaml: "dispatch:\n" + modelsBlock + `
+  roles: {scout: bad-haiku}
+  tiers:
+    bad-haiku: {backend: claude, model: claude-haiku-4-5-20251001, reasoning_effort: high}
+`,
+			want: `forbidden model "claude-haiku-4-5-20251001"`,
+		},
+		{
+			name: "decorated-dated-tier",
+			yaml: "dispatch:\n" + modelsBlock + `
+  roles: {scout: bad-haiku}
+  tiers:
+    bad-haiku: {backend: claude, model: "anthropic/claude-haiku-4-5-20251001[1m]", reasoning_effort: high}
+`,
+			want: `forbidden model "claude-haiku-4-5-20251001"`,
+		},
+		{
+			name: "aliased-dated-tier",
+			yaml: "dispatch:\n" + modelsBlock + `
+  model_aliases: {legacy_haiku: claude-haiku-4-5-20251001}
+  roles: {scout: bad-haiku}
+  tiers:
+    bad-haiku: {backend: claude, model: legacy_haiku, reasoning_effort: high}
+`,
+			want: `forbidden model "claude-haiku-4-5-20251001"`,
+		},
+		{
+			name: "dated-frontier-model",
+			yaml: "reasoning:\n  frontier_models: [claude-haiku-4-5-20251001]\ndispatch:\n" + modelsBlock + `
+  roles: {scout: ok-haiku}
+  tiers:
+    ok-haiku: {backend: claude, model: claude-haiku-4-5, reasoning_effort: high}
+`,
+			want: `forbidden model "claude-haiku-4-5-20251001"`,
+		},
+		{
+			name: "forbidden-undated-family-beats-active-dated-pin",
+			yaml: `dispatch:
+  models:
+    claude-haiku-4-5-20251001: {lab: anthropic, backend: claude, status: active}
+    claude-haiku-4-5:          {lab: anthropic, backend: claude, status: forbidden}
+  roles: {scout: bad-haiku}
+  tiers:
+    bad-haiku: {backend: claude, model: claude-haiku-4-5-20251001, reasoning_effort: high}
+`,
+			want: `forbidden model "claude-haiku-4-5"`,
+		},
+		{
+			name: "only-dated-forbidden-entry-reports-forbidden-not-undeclared",
+			yaml: `dispatch:
+  models:
+    claude-haiku-4-5-20251001: {lab: anthropic, backend: claude, status: forbidden}
+  roles: {scout: bad-haiku}
+  tiers:
+    bad-haiku: {backend: claude, model: claude-haiku-4-5-20251001, reasoning_effort: high}
+`,
+			want: `forbidden model "claude-haiku-4-5-20251001"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writePolicyFile(t, tc.yaml)
+			_, err := LoadConfig(p, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("LoadConfig err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("undated-and-other-date-stay-active", func(t *testing.T) {
+		p := writePolicyFile(t, "dispatch:\n"+modelsBlock+`
+  roles: {scout: ok-undated, routine-execution: ok-other-date}
+  tiers:
+    ok-undated:    {backend: claude, model: claude-haiku-4-5, reasoning_effort: high}
+    ok-other-date: {backend: claude, model: claude-haiku-4-5-20251101, reasoning_effort: high}
+`)
+		cfg, err := LoadConfig(p, "")
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		r := NewResolver(cfg)
+		if d, err := r.ResolveDecision("scout", "", "", DecisionContext{}); err != nil || d.Profile.Model != "claude-haiku-4-5" {
+			t.Fatalf("undated failed: %+v, %v", d, err)
+		}
+		if d, err := r.ResolveDecision("routine-execution", "", "", DecisionContext{}); err != nil || d.Profile.Model != "claude-haiku-4-5-20251101" {
+			t.Fatalf("other dated snapshot failed: %+v, %v", d, err)
+		}
+	})
+
+	t.Run("in-memory-resolve-blocks-forbidden-dated-tier", func(t *testing.T) {
+		cfg := &Config{
+			Dispatch: DispatchConfig{
+				Models: map[string]ModelCatalogEntry{
+					"claude-haiku-4-5-20251001": {Lab: LabAnthropic, Backend: "claude", Status: ModelStatusForbidden},
+					"claude-haiku-4-5":          {Lab: LabAnthropic, Backend: "claude", Status: ModelStatusActive},
+				},
+				Roles: map[string]string{"scout": "bad"},
+				Tiers: map[string]DispatchProfile{"bad": {Backend: "claude", Model: "claude-haiku-4-5-20251001", ReasoningEffort: "high"}},
+			},
+		}
+		r := NewResolver(cfg)
+		if _, err := r.ResolveDecision("scout", "", "", DecisionContext{}); err == nil || !strings.Contains(err.Error(), "forbidden") {
+			t.Fatalf("ResolveDecision err = %v, want forbidden error", err)
+		}
+		if got := r.ResolveDispatchTier("bad"); got != "" {
+			t.Fatalf("ResolveDispatchTier = %q, want empty (fail closed)", got)
+		}
+	})
+}
+
+// P2-3: Canonical lab allowlist and family-lab consistency prevent misspelled
+// labs (e.g. deepmind, open-ai) from silently disabling cross-lab protection.
+func TestP2_3_CatalogLabAllowlistAndFamilyConsistency(t *testing.T) {
+	for _, tc := range []struct {
+		name, modelsYAML, want string
+	}{
+		{"misspelled-deepmind", `gemini-4-neon: {lab: deepmind, backend: gemini, status: active}`, `unsupported lab "deepmind"`},
+		{"misspelled-open-ai", `gpt-6.3-sol: {lab: open-ai, backend: codex, status: active}`, `unsupported lab "open-ai"`},
+		{"arbitrary-lab", `custom-model-1: {lab: acme, backend: custom, status: active}`, `unsupported lab "acme"`},
+		{"contradicting-google-family", `gemini-4-neon: {lab: anthropic, backend: gemini, status: active}`, `contradicts built-in family lab "google"`},
+		{"contradicting-openai-family", `gpt-6.3-astra: {lab: google, backend: codex, status: active}`, `contradicts built-in family lab "openai"`},
+		{"contradicting-anthropic-dated", `claude-opus-5-5-20260101: {lab: openai, backend: claude, status: active}`, `contradicts built-in family lab "anthropic"`},
+		{"contradicting-moonshot-family", `kimi-code/k3: {lab: local, backend: kimi, status: active}`, `contradicts built-in family lab "moonshot"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writePolicyFile(t, "dispatch:\n  models:\n    "+tc.modelsYAML+"\n")
+			_, err := LoadConfig(p, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("LoadConfig err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("canonical-labs-and-case-only-accepted", func(t *testing.T) {
+		p := writePolicyFile(t, `
+reasoning:
+  frontier_models: [gpt-6.3-astra, claude-opus-5-5, gemini-4-neon]
+dispatch:
+  models:
+    gpt-6.3-astra:   {lab: OpenAI, backend: codex, status: active}
+    claude-opus-5-5: {lab: Anthropic, backend: claude, status: active}
+    gemini-4-neon:   {lab: google, backend: gemini, status: active}
+    kimi-code/k3:    {lab: moonshot, backend: kimi, status: active}
+    qwen3.6-35b:     {lab: local, backend: localcli, status: active}
+  roles: {validation: rev-gemini}
+  tiers:
+    rev-gemini: {backend: gemini, model: gemini-4-neon, reasoning_effort: high, fallbacks: [rev-opus]}
+    rev-opus:   {backend: claude, model: claude-opus-5-5, reasoning_effort: high}
+`)
+		cfg, err := LoadConfig(p, "")
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		// Google self-review exclusion holds for gemini producer vs gemini seat.
+		d, err := NewResolver(cfg).ResolveDecision("validation", "gemini-3-pro", "", DecisionContext{})
+		if err != nil {
+			t.Fatalf("ResolveDecision: %v", err)
+		}
+		if d.ProfileRef != "rev-opus" || len(d.Excluded) != 1 || d.Excluded[0].Reason != "producer_lab_conflict" {
+			t.Fatalf("expected google self-review exclusion, got %+v", d)
+		}
+	})
+}
+
+// P2-4: min_cli inheritance is strictly scoped to matching backend so a
+// claude or main catalog entry never leaks min_cli onto a codex tier.
+func TestP2_4_MinCLIInheritanceScopedToMatchingBackend(t *testing.T) {
+	p := writePolicyFile(t, `
+dispatch:
+  models:
+    gpt-6.3-sol:   {lab: openai, backend: claude, min_cli: "2.5.0", status: active}
+    gpt-6.3-astra: {lab: openai, backend: main, min_cli: "3.0.0", status: active}
+    gpt-6.1-sol:   {lab: openai, backend: codex, min_cli: "0.177.1", status: active}
+  roles:
+    codex-from-claude-entry: t-codex-claude
+    codex-from-main-entry:   t-codex-main
+    codex-matching-entry:    t-codex-ok
+  tiers:
+    t-codex-claude: {backend: codex, model: gpt-6.3-sol, reasoning_effort: high}
+    t-codex-main:   {backend: codex, model: gpt-6.3-astra, reasoning_effort: high}
+    t-codex-ok:     {backend: codex, model: gpt-6.1-sol, reasoning_effort: high}
+`)
+	cfg, err := LoadConfig(p, "")
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	r := NewResolver(cfg)
+	for _, tc := range []struct{ role, want string }{
+		{"codex-from-claude-entry", ""},
+		{"codex-from-main-entry", ""},
+		{"codex-matching-entry", "0.177.1"},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			d, err := r.ResolveDecision(tc.role, "", "", DecisionContext{})
+			if err != nil {
+				t.Fatalf("ResolveDecision(%s): %v", tc.role, err)
+			}
+			if d.Profile.MinimumCodexVersion != tc.want {
+				t.Fatalf("MinimumCodexVersion = %q, want %q", d.Profile.MinimumCodexVersion, tc.want)
+			}
+		})
+	}
+}
+
+// P2-5: Subagent defaults, phases, overrides, and complexity overrides enforce
+// status: forbidden (direct, dated, and aliased) when dispatch.models is present,
+// while preserving undeclared short tier names such as sonnet/haiku/opus/fable.
+func TestP2_5_SubagentsEnforceForbiddenModelsAndPreserveShortNames(t *testing.T) {
+	catalog := `
+dispatch:
+  models:
+    claude-haiku-4-5:          {lab: anthropic, backend: claude, status: forbidden}
+    claude-sonnet-5-5-20260101: {lab: anthropic, backend: claude, status: forbidden}
+    claude-sonnet-5-5:         {lab: anthropic, backend: claude, efforts: [medium, high], status: active}
+    claude-opus-5-5:           {lab: anthropic, backend: claude, efforts: [medium, high], status: active}
+  model_aliases:
+    sonnet: claude-sonnet-5-5
+    opus: claude-opus-5-5
+    legacy_haiku: claude-haiku-4-5
+    pinned_bad_sonnet: claude-sonnet-5-5-20260101
+`
+	rejectCases := []struct {
+		name, subagentsYAML, want string
+	}{
+		{
+			name: "explicit-override",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+  overrides:
+    interflux:review:fd-safety: claude-haiku-4-5
+`,
+			want: `subagents.overrides["interflux:review:fd-safety"]`,
+		},
+		{
+			name: "aliased-override",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+  overrides:
+    worker: legacy_haiku
+`,
+			want: `subagents.overrides["worker"]`,
+		},
+		{
+			name: "dated-forbidden-override",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+  overrides:
+    worker: claude-sonnet-5-5-20260101
+`,
+			want: `forbidden model "claude-sonnet-5-5-20260101"`,
+		},
+		{
+			name: "aliased-dated-forbidden-override",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+  overrides:
+    worker: pinned_bad_sonnet
+`,
+			want: `forbidden model "claude-sonnet-5-5-20260101"`,
+		},
+		{
+			name: "forbidden-defaults-model",
+			subagentsYAML: `
+subagents:
+  defaults: {model: claude-haiku-4-5}
+`,
+			want: `subagents.defaults.model`,
+		},
+		{
+			name: "forbidden-defaults-category",
+			subagentsYAML: `
+subagents:
+  defaults:
+    model: sonnet
+    categories: {research: legacy_haiku}
+`,
+			want: `subagents.defaults.categories["research"]`,
+		},
+		{
+			name: "forbidden-phase-model",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+  phases:
+    brainstorm: {model: claude-haiku-4-5}
+`,
+			want: `subagents.phases["brainstorm"].model`,
+		},
+		{
+			name: "forbidden-phase-category",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+  phases:
+    executing:
+      categories: {review: legacy_haiku}
+`,
+			want: `subagents.phases["executing"].categories["review"]`,
+		},
+		{
+			name: "forbidden-complexity-override",
+			subagentsYAML: `
+subagents:
+  defaults: {model: sonnet}
+complexity:
+  mode: enforce
+  overrides:
+    C1: {subagent_model: claude-haiku-4-5}
+`,
+			want: `complexity.overrides["C1"].subagent_model`,
+		},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writePolicyFile(t, tc.subagentsYAML+catalog)
+			_, err := LoadConfig(p, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "forbidden") {
+				t.Fatalf("LoadConfig err = %v, want forbidden error mentioning %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("undeclared-short-names-keep-working", func(t *testing.T) {
+		p := writePolicyFile(t, `
+subagents:
+  defaults:
+    model: sonnet
+    categories: {research: haiku, review: sonnet}
+  overrides:
+    interflux:review:fd-safety: sonnet
+    proto: fable
+  phases:
+    brainstorm:
+      model: opus
+      categories: {research: haiku, workflow: inherit}
+`+catalog)
+		cfg, err := LoadConfig(p, "")
+		if err != nil {
+			t.Fatalf("LoadConfig rejected valid short names: %v", err)
+		}
+		r := NewResolver(cfg)
+		if got := r.ResolveModel(ResolveOpts{Category: "research"}); got != "haiku" {
+			t.Fatalf("research = %q, want haiku", got)
+		}
+		if got := r.ResolveModel(ResolveOpts{Agent: "interflux:review:fd-safety"}); got != "sonnet" {
+			t.Fatalf("override = %q, want sonnet", got)
+		}
+		if got := r.ResolveModel(ResolveOpts{Phase: "brainstorm"}); got != "opus" {
+			t.Fatalf("phase = %q, want opus", got)
+		}
+	})
+
+	t.Run("in-memory-resolve-fails-closed-on-forbidden-overrides", func(t *testing.T) {
+		cfg := &Config{
+			Subagents: SubagentConfig{
+				Defaults: SubagentDefaults{Model: "sonnet"},
+				Overrides: map[string]string{
+					"direct":  "claude-haiku-4-5",
+					"aliased": "legacy_haiku",
+					"good":    "sonnet",
+				},
+			},
+			Dispatch: DispatchConfig{
+				Models: map[string]ModelCatalogEntry{
+					"claude-haiku-4-5":  {Lab: LabAnthropic, Backend: "claude", Status: ModelStatusForbidden},
+					"claude-sonnet-5-5": {Lab: LabAnthropic, Backend: "claude", Status: ModelStatusActive},
+				},
+				ModelAliases: map[string]string{
+					"sonnet":       "claude-sonnet-5-5",
+					"legacy_haiku": "claude-haiku-4-5",
+				},
+			},
+			Roles: RolesConfig{
+				Roles: map[string]RoleEntry{
+					"guarded": {MinModel: "sonnet", Agents: []string{"direct"}},
+				},
+			},
+		}
+		r := NewResolver(cfg)
+		if got := r.ResolveModel(ResolveOpts{Agent: "direct"}); got != "" {
+			t.Fatalf("direct forbidden override returned %q, want empty", got)
+		}
+		if got := r.ResolveModel(ResolveOpts{Agent: "aliased"}); got != "" {
+			t.Fatalf("aliased forbidden override returned %q, want empty", got)
+		}
+		if got := r.ResolveModel(ResolveOpts{Agent: "good"}); got != "sonnet" {
+			t.Fatalf("good override returned %q, want sonnet", got)
+		}
+	})
+}
+
+// P3-1..P3-4 regressions: strict ModelCatalogEntry fields, invalid tier CLI
+// version validation, lowercase & tier-vs-ladder effort checks, and no floor
+// auto-promotion to persistent on gapped ladders.
+func TestP3_HardeningRegressions(t *testing.T) {
+	t.Run("P3-1-unknown-field-in-catalog-entry-rejected", func(t *testing.T) {
+		for _, bad := range []string{
+			`gpt-6.3-astra: {lab: openai, backend: codex, min_clii: "0.177.1", status: active}`,
+			`gpt-6.3-astra: {lab: openai, backend: codex, effort: [high], status: active}`,
+		} {
+			p := writePolicyFile(t, "dispatch:\n  models:\n    "+bad+"\n")
+			if _, err := LoadConfig(p, ""); err == nil || !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("LoadConfig(%s) err = %v, want unknown field error", bad, err)
+			}
+		}
+		// Outer Clavain-owned sections still load cleanly alongside dispatch.models.
+		p := writePolicyFile(t, `
+decision_models: {route: {backend: heuristic, mode: shadow}}
+executor_routing: {mode: enforce}
+dispatch:
+  models:
+    gpt-6.3-astra: {lab: openai, backend: codex, efforts: [low, medium, high, xhigh], status: active}
+  roles: {planning: astra}
+  tiers: {astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: high}}
+`)
+		if _, err := LoadConfig(p, ""); err != nil {
+			t.Fatalf("outer Clavain keys broke LoadConfig: %v", err)
+		}
+	})
+
+	t.Run("P3-2-unparsable-tier-minimum-codex-version-rejected", func(t *testing.T) {
+		for _, badVer := range []string{"bogus", "v0.99.0"} {
+			p := writePolicyFile(t, `
+dispatch:
+  models:
+    gpt-6.3-astra: {lab: openai, backend: codex, min_cli: "0.177.1", status: active}
+  roles: {planning: astra}
+  tiers:
+    astra: {backend: codex, model: gpt-6.3-astra, reasoning_effort: high, minimum_codex_version: `+badVer+`}
+`)
+			if _, err := LoadConfig(p, ""); err == nil || !strings.Contains(err.Error(), "invalid minimum_codex_version") {
+				t.Fatalf("badVer=%q err = %v, want invalid minimum_codex_version", badVer, err)
+			}
+		}
+		if got := stricterCLIVersion("bogus", "0.177.1"); got != "0.177.1" {
+			t.Fatalf("stricterCLIVersion(bogus, 0.177.1) = %q, want 0.177.1", got)
+		}
+	})
+
+	t.Run("P3-3-mixed-case-effort-and-unfloored-tier-effort-checked", func(t *testing.T) {
+		pCase := writePolicyFile(t, `
+dispatch:
+  models:
+    gpt-6.3-astra: {lab: openai, backend: codex, efforts: [High, high], status: active}
+`)
+		if _, err := LoadConfig(pCase, ""); err == nil || !strings.Contains(err.Error(), "must be lowercase") {
+			t.Fatalf("mixed case efforts err = %v, want must be lowercase", err)
+		}
+
+		pMissing := writePolicyFile(t, `
+dispatch:
+  models:
+    gpt-6.3-sol: {lab: openai, backend: codex, efforts: [low, medium, high, xhigh], status: active}
+  roles: {deep-execution: sol}
+  tiers:
+    sol: {backend: codex, model: gpt-6.3-sol, reasoning_effort: persistent}
+`)
+		if _, err := LoadConfig(pMissing, ""); err == nil || !strings.Contains(err.Error(), "not in dispatch.models") {
+			t.Fatalf("unfloored out-of-ladder tier err = %v, want ladder membership error", err)
+		}
+	})
+
+	t.Run("P3-4-gapped-ladder-never-auto-raises-to-persistent", func(t *testing.T) {
+		p := writePolicyFile(t, `
+reasoning:
+  frontier_reasons: [foundational-invariants]
+dispatch:
+  models:
+    gpt-6.4-astra: {lab: openai, backend: codex, efforts: [low, persistent], status: active}
+  effort_floors: {foundational-invariants: high}
+  roles:
+    low-seat: astra-low
+    pers-seat: astra-pers
+  tiers:
+    astra-low:  {backend: codex, model: gpt-6.4-astra, reasoning_effort: low}
+    astra-pers: {backend: codex, model: gpt-6.4-astra, reasoning_effort: persistent}
+`)
+		cfg, err := LoadConfig(p, "")
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		r := NewResolver(cfg)
+		// low seat MUST NOT be auto-raised to persistent by a high floor.
+		dLow, err := r.ResolveDecision("low-seat", "", "", effortContext("foundational-invariants"))
+		if err == nil {
+			t.Fatalf("gapped ladder auto-raised low seat to %q", dLow.Profile.ReasoningEffort)
+		}
+		if !slices.ContainsFunc(dLow.Excluded, func(e ExcludedDispatchCandidate) bool {
+			return e.ProfileRef == "astra-low" && e.Reason == "unsupported_adapter"
+		}) {
+			t.Fatalf("expected unsupported_adapter exclusion, got %+v", dLow.Excluded)
+		}
+		// Seat already configured at persistent still satisfies the high floor.
+		dPers, err := r.ResolveDecision("pers-seat", "", "", effortContext("foundational-invariants"))
+		if err != nil || dPers.Profile.ReasoningEffort != "persistent" || len(dPers.EffortFloorsApplied) != 0 {
+			t.Fatalf("persistent seat on gapped ladder failed: %+v, err=%v", dPers, err)
+		}
+	})
 }

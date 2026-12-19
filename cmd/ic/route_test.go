@@ -742,4 +742,37 @@ dispatch:
 			t.Fatalf("code=%d, want 2; output=%s", code, out)
 		}
 	})
+
+	t.Run("forbidden-subagent-override-fails-closed-across-model-batch-table", func(t *testing.T) {
+		policy := filepath.Join(t.TempDir(), "routing.yaml")
+		body := `subagents:
+  defaults: {model: sonnet}
+  overrides:
+    worker: claude-haiku-4-5
+dispatch:
+  models:
+    claude-haiku-4-5:  {lab: anthropic, backend: claude, status: forbidden}
+    claude-sonnet-5-5: {lab: anthropic, backend: claude, status: active}
+  model_aliases:
+    sonnet: claude-sonnet-5-5
+`
+		if err := os.WriteFile(policy, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := captureRouteStdout(t, func() int {
+			return cmdRouteModel(context.Background(), []string{"--policy=" + policy, "--agent=worker"})
+		}); code != 2 || len(out) != 0 {
+			t.Fatalf("route model code=%d, want 2; output=%s", code, out)
+		}
+		if code, out := captureRouteStdout(t, func() int {
+			return cmdRouteBatch(context.Background(), []string{"--policy=" + policy, "worker"})
+		}); code != 2 || len(out) != 0 {
+			t.Fatalf("route batch code=%d, want 2; output=%s", code, out)
+		}
+		if code, out := captureRouteStdout(t, func() int {
+			return cmdRouteTable(context.Background(), []string{"--policy=" + policy})
+		}); code != 2 || len(out) != 0 {
+			t.Fatalf("route table code=%d, want 2; output=%s", code, out)
+		}
+	})
 }
