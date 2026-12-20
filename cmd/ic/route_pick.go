@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mistakeknot/intercore/internal/routing"
@@ -17,12 +18,19 @@ func pickFile(path string) []byte {
 	if path == "" {
 		return nil
 	}
-	f, err := os.Open(path)
+	// Reject the final symlink at open and never wait for a FIFO writer.
+	// Stat the same descriptor we read, even if the path is replaced.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return []byte{}
 	}
 	defer f.Close()
 	const limit = 4 << 20
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return []byte{}
+	}
+	// The file can grow after Stat.
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(b) > limit {
 		return []byte{}
@@ -83,6 +91,7 @@ func cmdRoutePick(args []string) int {
 	}
 	q.Limits, q.BB, q.Neon = pickFile(*limits), pickFile(*bb), pickFile(*neon)
 	r := q.Pick()
+	r.PolicyVerified = *policy != "" // A supplied policy passed the digest check above.
 	if *asJSON {
 		if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
 			return 3

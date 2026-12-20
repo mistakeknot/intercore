@@ -3,6 +3,7 @@ package routing
 import (
 	"encoding/json"
 	"math/big"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -23,12 +24,25 @@ func integer(v any) int64 {
 	}
 	return i
 }
+
+// SetString also accepts fractions and non-decimal bases. Restrict both wire
+// forms to JSON numbers and bound exponent expansion before allocating a Rat.
+var decimalQuantity = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?0*[0-9]{1,3})?$`)
+
 func quantity(v any, max int64) *big.Rat {
-	n, ok := v.(json.Number)
-	if !ok || len(n) > 40 || strings.ContainsAny(string(n), "eE") {
+	var raw string
+	switch n := v.(type) {
+	case json.Number:
+		raw = n.String()
+	case string:
+		raw = n
+	default:
 		return nil
 	}
-	x, ok := new(big.Rat).SetString(string(n))
+	if len(raw) > 40 || !decimalQuantity.MatchString(raw) {
+		return nil
+	}
+	x, ok := new(big.Rat).SetString(raw)
 	if !ok || x.Sign() < 0 || !atMost(x, max) {
 		return nil
 	}
@@ -248,14 +262,24 @@ func poolHeadroom(root row, bb bool, now time.Time, out map[string]PickHeadroom)
 	return true
 }
 
-func neonHeadroom(root row, now time.Time) PickHeadroom {
+func neonHeadroom(root row, now time.Time) (PickHeadroom, bool) {
 	usage := object(root["usage"])
 	rows, _ := usage["windows"].([]any)
+	// Neon always requires both windows, regardless of reported history.
+	if len(rows) != 2 {
+		return PickHeadroom{}, false
+	}
 	fresh := observed(root["observedAt"], now)
-	valid := root["state"] == "available" && usage["state"] == "ok" && integer(usage["dropped"]) == 0 && len(rows) == 2 && extraRejected(root, now)
+	valid := root["state"] == "available" && usage["state"] == "ok" && integer(usage["dropped"]) == 0 && extraRejected(root, now)
 	var week, five reading
+	seen := map[string]bool{}
 	for _, v := range rows {
 		w := object(v)
+		kind, _ := w["window"].(string)
+		if seen[kind] || kind != "weekly" && kind != "5h" {
+			return PickHeadroom{}, false
+		}
+		seen[kind] = true
 		fraction := quantity(w["remaining"], 1)
 		if fraction == nil {
 			valid = false
@@ -265,14 +289,11 @@ func neonHeadroom(root row, now time.Time) PickHeadroom {
 		stamp, _ := w["resets_at"].(string)
 		reset, err := time.Parse(time.RFC3339Nano, stamp)
 		valid = valid && err == nil && !atMost(left, 30)
-		switch w["window"] {
-		case "weekly":
+		if kind == "weekly" {
 			week = window(left, reset, now, 7*24*time.Hour, fresh)
-		case "5h":
+		} else {
 			five = window(left, reset, now, 5*time.Hour, fresh)
-		default:
-			valid = false
 		}
 	}
-	return snapshot(root, "google", now, week, five, true, valid)
+	return snapshot(root, "google", now, week, five, true, valid), true
 }

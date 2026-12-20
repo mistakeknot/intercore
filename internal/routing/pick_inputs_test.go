@@ -123,7 +123,8 @@ func TestCrossLabAndEvidence(t *testing.T) {
 	}
 	for _, tc := range []struct{ role, exclude, band, want string }{
 		{"review", "anthropic", hardFloor, ""}, {"review", "openai", hardFloor, "anthropic"},
-		{"review", "anthropic", conserving, "openai"}, {"critical_merge_gates", "anthropic", hardFloor, "openai"},
+		{"review", "anthropic", conserving, "openai"}, {"critical_merge_gates", "anthropic", hardFloor, ""},
+		{"critical_security_gates", "anthropic", hardFloor, ""},
 	} {
 		q := PickRequest{Role: tc.role, ExcludeLab: tc.exclude}
 		r := PickReceipt{ExcludeLab: tc.exclude, Headroom: map[string]PickHeadroom{
@@ -184,6 +185,50 @@ func TestPoolSafetyStops(t *testing.T) {
 		q.BB = []byte(bad)
 		if r := q.Pick(); r.Selected != nil {
 			t.Errorf("critical gate escaped reserve: %+v", r.Selected)
+		}
+	}
+}
+
+func TestPickJSONDepth(t *testing.T) {
+	for _, depth := range []int{64, 65} {
+		raw := strings.Repeat("[", depth) + "0" + strings.Repeat("]", depth)
+		_, err := decodeJSONValue(json.NewDecoder(strings.NewReader(raw)))
+		if depth == 64 && err != nil || depth == 65 && (err == nil || parseReason(err) != "nesting_too_deep") {
+			t.Errorf("depth %d: %v", depth, err)
+		}
+	}
+}
+
+func TestPickNeonWindows(t *testing.T) {
+	doc := strings.Replace(neonDoc, `"five_supported":false`, `"five_supported":true`, 1)
+	for _, bad := range []string{
+		strings.Replace(doc, "5h", "weekly", 1),
+		strings.Replace(doc, "weekly", "5h", 1),
+		strings.Replace(doc, `,{"window":"5h","remaining":0.8,"resets_at":"2026-12-20T02:00:00Z"}`, "", 1),
+	} {
+		q := PickRequest{Role: "implementation", Now: replayNow, Neon: []byte(bad), Limits: []byte(primary)}
+		if r := q.Pick(); r.Reason != "invalid_input" || r.Selected != nil {
+			t.Errorf("malformed Neon windows did not stop selection: %+v", r)
+		}
+	}
+}
+
+func TestPickQuantities(t *testing.T) {
+	for raw, want := range map[string]string{"1e-05": "1/100000", "2.5E-6": "1/400000", "1.5E-4": "3/20000", "0.80": "4/5"} {
+		for _, v := range []any{raw, json.Number(raw)} {
+			if got := quantity(v, 1); got == nil || got.RatString() != want {
+				t.Errorf("%T %s: got %v, want %s", v, raw, got, want)
+			}
+		}
+		doc := strings.Replace(neonDoc, "0.9", raw, 1)
+		r := (PickRequest{Role: "implementation", Now: replayNow, Neon: []byte(doc)}).Pick()
+		if h := r.Headroom["google"]; h.Weekly == nil || raw != "0.80" && h.Band != hardFloor {
+			t.Errorf("lost Neon reading %s: %+v", raw, h)
+		}
+	}
+	for _, raw := range []string{"NaN", "Inf", "Infinity", "1/2", "0x1", "-0.01", "1.01", "1e-999999", "1_0", " 1"} {
+		if quantity(raw, 1) != nil || quantity(json.Number(raw), 1) != nil {
+			t.Errorf("accepted %q", raw)
 		}
 	}
 }

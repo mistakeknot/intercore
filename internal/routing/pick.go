@@ -84,17 +84,18 @@ type PickTarget struct {
 	Band     string            `json:"pace_band"`
 }
 type PickReceipt struct {
-	Version    int                     `json:"schema_version"`
-	Status     string                  `json:"status"`
-	Reason     string                  `json:"reason"`
-	Policy     string                  `json:"policy_sha256"`
-	At         time.Time               `json:"evaluated_at"`
-	Role       string                  `json:"role"`
-	ExcludeLab string                  `json:"exclude_lab"`
-	ClaudeOnly bool                    `json:"claude_only"`
-	Fallback   bool                    `json:"fallback"`
-	Headroom   map[string]PickHeadroom `json:"headroom"`
-	Selected   *PickTarget             `json:"selected"`
+	Version        int                     `json:"schema_version"`
+	Status         string                  `json:"status"`
+	Reason         string                  `json:"reason"`
+	Policy         string                  `json:"policy_sha256"`
+	PolicyVerified bool                    `json:"policy_verified"`
+	At             time.Time               `json:"evaluated_at"`
+	Role           string                  `json:"role"`
+	ExcludeLab     string                  `json:"exclude_lab"`
+	ClaudeOnly     bool                    `json:"claude_only"`
+	Fallback       bool                    `json:"fallback"`
+	Headroom       map[string]PickHeadroom `json:"headroom"`
+	Selected       *PickTarget             `json:"selected"`
 }
 
 // Targets are closed over the supported catalog subset. No model or option
@@ -129,11 +130,8 @@ func (q PickRequest) preferences() []preference {
 		if q.ExcludeLab == "" {
 			return nil
 		}
-		worst := conserving
-		if q.Role == "critical_security_gates" || q.Role == "critical_merge_gates" {
-			worst = hardFloor
-		}
-		return []preference{{opusSeat, worst}, {astraSeat, worst}, {neonSeat, worst}}
+		// Even critical gates need passing reserves and a clear governor.
+		return []preference{{opusSeat, conserving}, {astraSeat, conserving}, {neonSeat, conserving}}
 	case "complex_judgment", "security_and_high_blast_radius":
 		return []preference{{opusSeat, onPace}, {astraSeat, onPace}}
 	case "security_contracts":
@@ -167,7 +165,11 @@ func (q PickRequest) Pick() PickReceipt {
 			return r
 		}
 		if i == 2 {
-			r.Headroom["google"] = neonHeadroom(root, q.Now)
+			h, ok := neonHeadroom(root, q.Now)
+			if !ok {
+				return r
+			}
+			r.Headroom["google"] = h
 		} else if !poolHeadroom(root, i == 1, q.Now, r.Headroom) {
 			return r
 		}
