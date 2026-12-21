@@ -189,7 +189,10 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		if candidate.Profile.Role == "" {
 			candidate.Profile.Role = role
 		}
-		if producer != "" && identity == resolved.ProducerModel {
+		// Two versions of one Claude line (Opus 5.6 and Opus 5.5) are the same
+		// reviewer for this rule: while a new version is switched in, both are
+		// routable, and one must not review the other's work.
+		if producer != "" && (identity == resolved.ProducerModel || sameClaudeLine(identity, resolved.ProducerModel)) {
 			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_model_conflict"})
 			if i == 0 {
 				resolved.FallbackReason = "producer_model_conflict"
@@ -230,6 +233,28 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		resolved.ValidatorRelationship = "different-model"
 	}
 	return resolved, nil
+}
+
+// sameClaudeLine reports whether two Claude identities name the same line, such
+// as opus or sonnet, whatever their versions. Other labs' models never match.
+func sameClaudeLine(a, b string) bool {
+	line := claudeLine(a)
+	return line != "" && line == claudeLine(b)
+}
+
+// claudeLine returns the first segment after "claude-" that is not a version
+// number: "opus" for both claude-opus-5-6 and claude-3-opus.
+func claudeLine(identity string) string {
+	rest, ok := strings.CutPrefix(strings.ToLower(identity), "claude-")
+	if !ok {
+		return ""
+	}
+	for _, segment := range strings.Split(rest, "-") {
+		if segment != "" && (segment[0] < '0' || segment[0] > '9') {
+			return segment
+		}
+	}
+	return ""
 }
 
 // CandidateReorder records a policy reordering of eligible profiles by reference.

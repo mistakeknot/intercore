@@ -495,3 +495,47 @@ func TestDatedGeminiNamesAreAcceptedLikeOtherFamilies(t *testing.T) {
 		}
 	}
 }
+
+// While a new Claude version is switched in, two versions of one line are both
+// routable. Neither may review the other's work, and a role whose only other
+// seat is that line is refused rather than given a same-line reviewer.
+func TestClaudeProducerExcludesEveryVersionOfItsLine(t *testing.T) {
+	cfg := crossLabConfig()
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "claude-opus-5-5", ReasoningEffort: "high", Fallbacks: []string{"sonnet", "sol"}}
+	cfg.Dispatch.Tiers["sonnet"] = DispatchProfile{Backend: "claude", Model: "claude-sonnet-5-5", ReasoningEffort: "high"}
+	for _, tc := range []struct{ producer, excluded, kept string }{
+		{"claude-opus-5-6", "opus", "sonnet"},
+		{"claude-opus-5", "opus", "sonnet"},
+		{"claude-sonnet-5-6", "sonnet", "opus"},
+	} {
+		got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", tc.producer)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.producer, err)
+		}
+		refs := refsOf(got)
+		if slices.Contains(refs, tc.excluded) || !slices.Contains(refs, tc.kept) || !slices.Contains(refs, "sol") {
+			t.Fatalf("%s: order %v, want no %s but %s and sol", tc.producer, refs, tc.excluded, tc.kept)
+		}
+		if len(got.Excluded) != 1 || got.Excluded[0].ProfileRef != tc.excluded || got.Excluded[0].Reason != "producer_model_conflict" {
+			t.Fatalf("%s: lost exclusion evidence: %#v", tc.producer, got.Excluded)
+		}
+	}
+	cfg.Dispatch.Tiers["opus"] = DispatchProfile{Backend: "claude", Model: "claude-opus-5-5", ReasoningEffort: "high"}
+	if got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-opus-5-6"); err == nil {
+		t.Fatalf("Opus 5.6 work was given an Opus reviewer: %#v", got.Profile)
+	}
+}
+
+func TestClaudeLine(t *testing.T) {
+	for identity, want := range map[string]string{
+		"claude-opus-5-6": "opus", "claude-3-opus": "opus", "claude-sonnet-5-5": "sonnet",
+		"gpt-6.1-sol": "", "gemini-4-neon": "", "claude-": "", "claude-5-6": "", "": "",
+	} {
+		if got := claudeLine(identity); got != want {
+			t.Errorf("claudeLine(%q) = %q, want %q", identity, got, want)
+		}
+	}
+	if sameClaudeLine("gpt-6.1-sol", "gpt-6.3-sol") || sameClaudeLine("", "") {
+		t.Error("only Claude lines may match")
+	}
+}
