@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -53,7 +54,7 @@ func TestRoutePick(t *testing.T) {
 }
 
 // Run the real entry point with a deadline so a blocking open fails the test.
-func checkPickCLI(t *testing.T, code int, reason string, verified bool, flags ...string) {
+func runPickCLI(t *testing.T, code int, flags ...string) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -63,6 +64,12 @@ func checkPickCLI(t *testing.T, code int, reason string, verified bool, flags ..
 	if ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code {
 		t.Fatalf("%v: %v, deadline error %v, stdout %s", flags, err, ctx.Err(), out)
 	}
+	return out
+}
+
+func checkPickCLI(t *testing.T, code int, reason string, verified bool, flags ...string) {
+	t.Helper()
+	out := runPickCLI(t, code, flags...)
 	if code == 3 {
 		if len(out) != 0 {
 			t.Errorf("unexpected stdout: %s", out)
@@ -74,6 +81,18 @@ func checkPickCLI(t *testing.T, code int, reason string, verified bool, flags ..
 		r["policy_verified"] != verified || r["policy_sha256"] != routing.PickPolicySHA256 {
 		t.Errorf("%v: unexpected receipt %s", flags, out)
 	}
+}
+
+func pickPolicyRoot(t *testing.T) string {
+	t.Helper()
+	dir := os.Getenv("IC_PICK_POLICY_DIR")
+	if dir == "" {
+		t.Skip("set IC_PICK_POLICY_DIR to policy-v1.8 or its parent")
+	}
+	if filepath.Base(dir) == "policy-v1.8" {
+		return filepath.Dir(filepath.Clean(dir))
+	}
+	return dir
 }
 
 func TestRoutePickPolicyVerified(t *testing.T) {
@@ -94,14 +113,7 @@ func TestRoutePickPolicyVerified(t *testing.T) {
 		}
 	})
 	t.Run("matched", func(t *testing.T) {
-		dir := os.Getenv("IC_PICK_POLICY_DIR")
-		if dir == "" {
-			t.Skip("set IC_PICK_POLICY_DIR to verify ratified bytes")
-		}
-		if filepath.Base(dir) != "policy-v1.7" {
-			dir = filepath.Join(dir, "policy-v1.7")
-		}
-		policy := filepath.Join(dir, "fleet-policy.yaml")
+		policy := filepath.Join(pickPolicyRoot(t), "policy-v1.8", "fleet-policy.yaml")
 		checkPickCLI(t, 1, "no_eligible_provider", true, "--policy", policy)
 		target, err := filepath.Abs(policy)
 		if err != nil {
@@ -113,6 +125,52 @@ func TestRoutePickPolicyVerified(t *testing.T) {
 		}
 		checkPickCLI(t, 3, "", false, "--policy", link)
 	})
+}
+
+func TestRoutePickRejectsStalePolicies(t *testing.T) {
+	dir := pickPolicyRoot(t)
+	for version, digest := range map[string]string{
+		"policy-v1.6": "34005a9998f2460186916f36ed11fbb5ca1bad1d882d907d1bfc979937d7581b",
+		"policy-v1.7": "e80848efe387606274aff652b33058a1dfefe300ac54126346422b7e3b7a0d44",
+	} {
+		t.Run(version, func(t *testing.T) {
+			path := filepath.Join(dir, version, "fleet-policy.yaml")
+			data, err := os.ReadFile(path)
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
+				t.Fatal("missing or changed historical policy")
+			}
+			checkPickCLI(t, 3, "", false, "--policy", path)
+		})
+	}
+}
+
+func TestRoutePickContract(t *testing.T) {
+	policy := filepath.Join(pickPolicyRoot(t), "policy-v1.8", "fleet-policy.yaml")
+	data, err := os.ReadFile("../../internal/routing/testdata/pick-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		Receipts map[string]json.RawMessage `json:"receipts"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status, week string
+		exit         int
+	}{{"selected", "0.25", 0}, {"hold", "0.10", 1}} {
+		path := filepath.Join(t.TempDir(), "neon.json")
+		doc := strings.NewReplacer("0.9", tc.week, "0.8", "0.25").Replace(pickNeonInput)
+		if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := runPickCLI(t, tc.exit, "--now=2026-12-20T00:00:00Z", "--policy", policy, "--neon-status-file", path)
+		var want bytes.Buffer
+		if json.Compact(&want, contract.Receipts[tc.status]) != nil || !bytes.Equal(bytes.TrimSpace(out), want.Bytes()) {
+			t.Fatalf("%s receipt differs from verified picker output", tc.status)
+		}
+	}
 }
 
 func TestRoutePickExponentRange(t *testing.T) {

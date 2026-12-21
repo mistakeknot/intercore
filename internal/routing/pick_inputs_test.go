@@ -69,7 +69,7 @@ func TestAdapterDenials(t *testing.T) {
 			{"five_supported\":false", "five_supported\":true"}, {"allowed", "rejected"},
 		}},
 		{neonDoc, [][2]string{
-			{"available", "cooling-down"}, {"ok", "low"}, {"5h", "weekly"}, {"weekly", "5h"}, {"0.9", "0.3"}, {"0.8", "0.3"},
+			{"available", "cooling-down"}, {"ok", "low"}, {"5h", "weekly"}, {"weekly", "5h"}, {"0.9", "0.1"}, {"0.8", "0.1"},
 			{"0.9", "1.01"}, {"0.9", "null"}, {"rejected", "allowed"}, {"dropped\":0", "dropped\":1"},
 			{"2026-12-22", "2026-12-19"}, {"2026-12-20", "2026-12-21"}, {"1797724800000", "1797723800000"},
 		}},
@@ -195,6 +195,27 @@ func TestPickJSONDepth(t *testing.T) {
 		_, err := decodeJSONValue(json.NewDecoder(strings.NewReader(raw)))
 		if depth == 64 && err != nil || depth == 65 && (err == nil || parseReason(err) != "nesting_too_deep") {
 			t.Errorf("depth %d: %v", depth, err)
+		}
+	}
+}
+
+func TestPickNeonReserve(t *testing.T) {
+	for _, tc := range []struct {
+		week, five, band string
+		eligible         bool
+	}{
+		{"0.10", "0.80", hardFloor, false},
+		{"0.90", "0.10", hardFloor, false},
+		{"0.11", "0.11", conserving, true},
+		{"0.25", "0.25", conserving, true},
+		{"0.30", "0.30", onPace, true},
+		{"0.100000000000000001", "0.100000000000000001", conserving, true},
+	} {
+		doc := strings.NewReplacer("0.9", tc.week, "0.8", tc.five).Replace(neonDoc)
+		r := (PickRequest{Role: "implementation", Now: replayNow, Neon: []byte(doc)}).Pick()
+		h := r.Headroom["google"]
+		if h.Band != tc.band || h.Eligible != tc.eligible || (r.Selected != nil) != tc.eligible {
+			t.Errorf("weekly=%s 5h=%s: band=%s eligible=%t selected=%t", tc.week, tc.five, h.Band, h.Eligible, r.Selected != nil)
 		}
 	}
 }

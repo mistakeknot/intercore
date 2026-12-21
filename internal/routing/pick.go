@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// PickPolicySHA256 binds the compiled advisory rules to ratified policy-v1.7.
-const PickPolicySHA256 = "e80848efe387606274aff652b33058a1dfefe300ac54126346422b7e3b7a0d44"
+// PickPolicySHA256 binds the compiled advisory rules to ratified policy-v1.8.
+const PickPolicySHA256 = "99dec50712e078379689825d82f0d86f70884c4fe285e09dac57d0f38be506a8"
 
 const (
 	surplus    = "surplus"

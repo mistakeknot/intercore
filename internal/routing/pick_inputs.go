@@ -288,7 +288,8 @@ func neonHeadroom(root row, now time.Time) (PickHeadroom, bool) {
 		left := new(big.Rat).Mul(whole(100), fraction)
 		stamp, _ := w["resets_at"].(string)
 		reset, err := time.Parse(time.RFC3339Nano, stamp)
-		valid = valid && err == nil && !atMost(left, 30)
+		// Policy v1.8 removes both fixed deductions on each Neon window.
+		valid = valid && err == nil && !atMost(left, 10)
 		if kind == "weekly" {
 			week = window(left, reset, now, 7*24*time.Hour, fresh)
 		} else {
