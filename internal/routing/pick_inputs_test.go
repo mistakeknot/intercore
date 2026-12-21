@@ -26,8 +26,8 @@ func TestPickTargets(t *testing.T) {
 		pin           bool
 		model         string
 	}{
-		{"implementation", "", false, "gemini-4-neon"}, {"research", "google", false, "claude-sonnet-5-5"},
-		{"routine-execution", "", true, "claude-sonnet-5-5"}, {"notion-direct-mcp", "", false, "claude-sonnet-5-5"},
+		{"implementation", "", false, "gemini-4-neon"}, {"research", "google", false, "claude-sonnet-5-6"},
+		{"routine-execution", "", true, "claude-sonnet-5-6"}, {"notion-direct-mcp", "", false, "claude-sonnet-5-6"},
 		{"notion-direct-mcp", "anthropic", false, ""}, {"fable", "", false, "claude-fable-5-2"},
 		{"fable", "anthropic", false, ""}, {"cross-lab-review", "anthropic", true, ""},
 		{"independent_review", "openai", false, "claude-opus-5-5"}, {"review", "anthropic", false, "gemini-4-neon"},
@@ -162,12 +162,16 @@ func TestAdapterPoolingAndStickyRecovery(t *testing.T) {
 
 func TestOpusScope(t *testing.T) {
 	for _, role := range []string{"complex_judgment", "independent_review", "security_and_high_blast_radius", "security_contracts"} {
+		seat := opusSeat
+		if role == "independent_review" {
+			seat = requiredReviewSeat
+		}
 		for _, band := range []string{surplus, onPace} {
 			q := PickRequest{Role: role, ExcludeLab: "openai"}
 			r := PickReceipt{Headroom: map[string]PickHeadroom{"anthropic": {Band: band, Eligible: true}}}
 			r.rank(q.preferences())
 			want := role != "security_contracts" || band == surplus
-			if (r.Selected != nil && r.Selected.Model == opusSeat.model) != want {
+			if (r.Selected != nil && r.Selected.Model == seat.model) != want {
 				t.Error(role, band)
 			}
 		}

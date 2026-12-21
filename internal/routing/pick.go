@@ -99,15 +99,19 @@ type PickReceipt struct {
 }
 
 // Targets are closed over the supported catalog subset. No model or option
-// supplied in telemetry can enter a receipt.
+// supplied in telemetry can enter a receipt. A release changes this table only,
+// after review; the picker loads no routing catalog.
 type seat struct{ lab, provider, driver, model, option string }
 
 var (
 	astraSeat  = seat{"openai", "codex", "codex", "gpt-6.3-astra", "reasoningEffort"}
 	neonSeat   = seat{"google", "google_neon", "antigravity", "gemini-4-neon", "thought_level"}
-	sonnetSeat = seat{"anthropic", "claude", "claudeAgent", "claude-sonnet-5-5", "effort"}
-	opusSeat   = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-5", "effort"}
-	fableSeat  = seat{"anthropic", "claude", "claudeAgent", "claude-fable-5-2", "effort"}
+	sonnetSeat = seat{"anthropic", "claude", "claudeAgent", "claude-sonnet-5-6", "effort"}
+	opusSeat   = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-6", "effort"}
+	// Required independent reviews keep the Opus version that ratified policy
+	// names (mk-cc1kp). Move this seat when the policy text moves.
+	requiredReviewSeat = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-5", "effort"}
+	fableSeat          = seat{"anthropic", "claude", "claudeAgent", "claude-fable-5-2", "effort"}
 )
 
 type preference struct {
@@ -131,7 +135,7 @@ func (q PickRequest) preferences() []preference {
 			return nil
 		}
 		// Even critical gates need passing reserves and a clear governor.
-		return []preference{{opusSeat, conserving}, {astraSeat, conserving}, {neonSeat, conserving}}
+		return []preference{{requiredReviewSeat, conserving}, {astraSeat, conserving}, {neonSeat, conserving}}
 	case "complex_judgment", "security_and_high_blast_radius":
 		return []preference{{opusSeat, onPace}, {astraSeat, onPace}}
 	case "security_contracts":
