@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,10 +16,11 @@ import (
 	"github.com/mistakeknot/intercore/internal/routing"
 )
 
+const pickNeonInput = `{"state":"available","observedAt":1797724800000,"extraUsage":{"status":"rejected","observedAt":1797724800000},"usage":{"state":"ok","dropped":0,"windows":[{"window":"weekly","remaining":0.9,"resets_at":"2026-12-22T00:00:00Z"},{"window":"5h","remaining":0.8,"resets_at":"2026-12-20T02:00:00Z"}]},"evidence":{"google":{"observedAt":1797724800000,"provider_floor_ok":true,"governor_ok":true,"governor_level":0,"five_supported":true,"prior_hard_floor":false}}}`
+
 func TestRoutePick(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "neon.json")
-	const input = `{"state":"available","observedAt":1797724800000,"extraUsage":{"status":"rejected","observedAt":1797724800000},"usage":{"state":"ok","dropped":0,"windows":[{"window":"weekly","remaining":0.9,"resets_at":"2026-12-22T00:00:00Z"},{"window":"5h","remaining":0.8,"resets_at":"2026-12-20T02:00:00Z"}]},"evidence":{"google":{"observedAt":1797724800000,"provider_floor_ok":true,"governor_ok":true,"governor_level":0,"five_supported":true,"prior_hard_floor":false}}}`
-	if err := os.WriteFile(p, []byte(input), 0600); err != nil {
+	if err := os.WriteFile(p, []byte(pickNeonInput), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -75,12 +78,30 @@ func checkPickCLI(t *testing.T, code int, reason string, verified bool, flags ..
 
 func TestRoutePickPolicyVerified(t *testing.T) {
 	checkPickCLI(t, 1, "no_eligible_provider", false)
+	t.Run("fixture", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "fleet-policy.yaml")
+		data := []byte("status: fixture\n")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		pin := fmt.Sprintf("%x", sha256.Sum256(data))
+		code, out := captureRouteStdout(t, func() int {
+			return runRoutePick([]string{"--role=implementation", "--json", "--policy", path}, pin)
+		})
+		var r routing.PickReceipt
+		if code != 1 || json.Unmarshal(out, &r) != nil || !r.PolicyVerified || r.Policy != pin || r.Reason != "no_eligible_provider" {
+			t.Fatalf("expected verified fixture, got exit %d, receipt %s", code, out)
+		}
+	})
 	t.Run("matched", func(t *testing.T) {
 		dir := os.Getenv("IC_PICK_POLICY_DIR")
 		if dir == "" {
 			t.Skip("set IC_PICK_POLICY_DIR to verify ratified bytes")
 		}
-		policy := filepath.Join(dir, "policy-v1.6", "fleet-policy.yaml")
+		if filepath.Base(dir) != "policy-v1.7" {
+			dir = filepath.Join(dir, "policy-v1.7")
+		}
+		policy := filepath.Join(dir, "fleet-policy.yaml")
 		checkPickCLI(t, 1, "no_eligible_provider", true, "--policy", policy)
 		target, err := filepath.Abs(policy)
 		if err != nil {
@@ -92,6 +113,21 @@ func TestRoutePickPolicyVerified(t *testing.T) {
 		}
 		checkPickCLI(t, 3, "", false, "--policy", link)
 	})
+}
+
+func TestRoutePickExponentRange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "neon.json")
+	for value, reason := range map[string]string{
+		"1e+308":   "no_eligible_provider",
+		"1e+309":   "invalid_input",
+		`"1e+309"`: "no_eligible_provider",
+	} {
+		input := strings.Replace(pickNeonInput, "0.9", value, 1)
+		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		checkPickCLI(t, 1, reason, false, "--neon-status-file", path, "--now=2026-12-20T00:00:00Z")
+	}
 }
 
 func TestRoutePickFiles(t *testing.T) {

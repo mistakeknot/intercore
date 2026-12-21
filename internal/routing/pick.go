@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// PickPolicySHA256 binds the compiled advisory rules to the ratified v1.6 bytes.
-const PickPolicySHA256 = "34005a9998f2460186916f36ed11fbb5ca1bad1d882d907d1bfc979937d7581b"
+// PickPolicySHA256 binds the compiled advisory rules to ratified policy-v1.7.
+const PickPolicySHA256 = "e80848efe387606274aff652b33058a1dfefe300ac54126346422b7e3b7a0d44"
 
 const (
 	surplus    = "surplus"
@@ -159,6 +159,9 @@ func (q PickRequest) Pick() PickReceipt {
 		if raw == nil {
 			continue
 		}
+		// The shared decoder rejects unquoted numbers that overflow float64
+		// (1e+309) as invalid_input. Finite 1e+308 and quoted "1e+309"
+		// reach quantity's exact range check and disqualify only that pool.
 		value, err := decodeStrictJSON(raw)
 		root := object(value)
 		if err != nil || root == nil {
