@@ -3,16 +3,16 @@ package routing
 import "testing"
 
 // claudeSeatByRole is written by hand from the reviewed contract (mk-cc1kp), not
-// derived from the seat table: general work runs 5.6, and required reviews keep
-// the Opus version that ratified policy names.
+// derived from the seat table: general Sonnet work runs 5.6. Complex judgment,
+// security and required reviews keep the Opus version that ratified policy names.
 var claudeSeatByRole = []struct{ role, exclude, model, previous string }{
 	{"implementation", "", "claude-sonnet-5-6", "claude-sonnet-5-5"},
 	{"research", "", "claude-sonnet-5-6", "claude-sonnet-5-5"},
 	{"routine-execution", "", "claude-sonnet-5-6", "claude-sonnet-5-5"},
 	{"notion-direct-mcp", "", "claude-sonnet-5-6", "claude-sonnet-5-5"},
-	{"complex_judgment", "", "claude-opus-5-6", "claude-opus-5-5"},
-	{"security_and_high_blast_radius", "", "claude-opus-5-6", "claude-opus-5-5"},
-	{"security_contracts", "", "claude-opus-5-6", "claude-opus-5-5"},
+	{"complex_judgment", "", "claude-opus-5-5", "claude-opus-5-5"},
+	{"security_and_high_blast_radius", "", "claude-opus-5-5", "claude-opus-5-5"},
+	{"security_contracts", "", "claude-opus-5-5", "claude-opus-5-5"},
 	{"review", "openai", "claude-opus-5-5", "claude-opus-5-5"},
 	{"independent_review", "openai", "claude-opus-5-5", "claude-opus-5-5"},
 	{"cross-lab-review", "openai", "claude-opus-5-5", "claude-opus-5-5"},
@@ -45,9 +45,9 @@ func checkClaudeSeats(t *testing.T, rolledBack bool) {
 func TestClaudeSeatForEveryRole(t *testing.T) { checkClaudeSeats(t, false) }
 
 func TestGeneralSeatsRollBackToPreviousRelease(t *testing.T) {
-	sonnet, opus := sonnetSeat, opusSeat
-	t.Cleanup(func() { sonnetSeat, opusSeat = sonnet, opus })
-	sonnetSeat.model, opusSeat.model = "claude-sonnet-5-5", "claude-opus-5-5"
+	sonnet := sonnetSeat
+	t.Cleanup(func() { sonnetSeat = sonnet })
+	sonnetSeat.model = "claude-sonnet-5-5"
 	checkClaudeSeats(t, true)
 }
 

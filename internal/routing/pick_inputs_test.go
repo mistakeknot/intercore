@@ -162,16 +162,12 @@ func TestAdapterPoolingAndStickyRecovery(t *testing.T) {
 
 func TestOpusScope(t *testing.T) {
 	for _, role := range []string{"complex_judgment", "independent_review", "security_and_high_blast_radius", "security_contracts"} {
-		seat := opusSeat
-		if role == "independent_review" {
-			seat = requiredReviewSeat
-		}
 		for _, band := range []string{surplus, onPace} {
 			q := PickRequest{Role: role, ExcludeLab: "openai"}
 			r := PickReceipt{Headroom: map[string]PickHeadroom{"anthropic": {Band: band, Eligible: true}}}
 			r.rank(q.preferences())
 			want := role != "security_contracts" || band == surplus
-			if (r.Selected != nil && r.Selected.Model == seat.model) != want {
+			if (r.Selected != nil && r.Selected.Model == policyOpusSeat.model) != want {
 				t.Error(role, band)
 			}
 		}

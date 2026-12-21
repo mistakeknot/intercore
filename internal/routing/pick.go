@@ -107,11 +107,11 @@ var (
 	astraSeat  = seat{"openai", "codex", "codex", "gpt-6.3-astra", "reasoningEffort"}
 	neonSeat   = seat{"google", "google_neon", "antigravity", "gemini-4-neon", "thought_level"}
 	sonnetSeat = seat{"anthropic", "claude", "claudeAgent", "claude-sonnet-5-6", "effort"}
-	opusSeat   = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-6", "effort"}
-	// Required independent reviews keep the Opus version that ratified policy
-	// names (mk-cc1kp). Move this seat when the policy text moves.
-	requiredReviewSeat = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-5", "effort"}
-	fableSeat          = seat{"anthropic", "claude", "claudeAgent", "claude-fable-5-2", "effort"}
+	fableSeat  = seat{"anthropic", "claude", "claudeAgent", "claude-fable-5-2", "effort"}
+	// Ratified policy names the Opus version for complex judgment, security and
+	// required independent reviews (mk-cc1kp). Move this seat only when that
+	// policy text moves; a new release alone does not.
+	policyOpusSeat = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-5", "effort"}
 )
 
 type preference struct {
@@ -135,11 +135,11 @@ func (q PickRequest) preferences() []preference {
 			return nil
 		}
 		// Even critical gates need passing reserves and a clear governor.
-		return []preference{{requiredReviewSeat, conserving}, {astraSeat, conserving}, {neonSeat, conserving}}
+		return []preference{{policyOpusSeat, conserving}, {astraSeat, conserving}, {neonSeat, conserving}}
 	case "complex_judgment", "security_and_high_blast_radius":
-		return []preference{{opusSeat, onPace}, {astraSeat, onPace}}
+		return []preference{{policyOpusSeat, onPace}, {astraSeat, onPace}}
 	case "security_contracts":
-		return []preference{{opusSeat, surplus}, {astraSeat, onPace}}
+		return []preference{{policyOpusSeat, surplus}, {astraSeat, onPace}}
 	case "notion-direct-mcp":
 		return []preference{{sonnetSeat, conserving}}
 	case "fable":
