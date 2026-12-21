@@ -277,12 +277,20 @@ func decodeStrictJSON(data []byte) (any, error) {
 }
 
 func decodeJSONValue(decoder *json.Decoder) (any, error) {
+	return decodeJSONAtDepth(decoder, 0)
+}
+
+func decodeJSONAtDepth(decoder *json.Decoder, depth int) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, calibrationFailure("invalid_json", "decode JSON: %v", err)
 	}
 	switch value := token.(type) {
 	case json.Delim:
+		const maxDepth = 64
+		if depth >= maxDepth {
+			return nil, calibrationFailure("nesting_too_deep", "JSON nesting exceeds %d levels", maxDepth)
+		}
 		switch value {
 		case '{':
 			obj := map[string]any{}
@@ -300,7 +308,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 					return nil, calibrationFailure("duplicate_key", "duplicate key %q", key)
 				}
 				seen[key] = true
-				child, err := decodeJSONValue(decoder)
+				child, err := decodeJSONAtDepth(decoder, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -313,7 +321,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 		case '[':
 			items := []any{}
 			for decoder.More() {
-				child, err := decodeJSONValue(decoder)
+				child, err := decodeJSONAtDepth(decoder, depth+1)
 				if err != nil {
 					return nil, err
 				}

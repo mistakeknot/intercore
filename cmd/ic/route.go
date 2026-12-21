@@ -27,6 +27,9 @@ func cmdRoute(ctx context.Context, args []string) int {
 Usage: ic route <subcommand> [args]
 
 Subcommands:
+  pick --role <role> [--exclude-lab <lab>] [--claude-only] [--policy <path>]
+       [--limits-file <path> | --bb-pool-json <path>] [--neon-status-file <path>]
+       [--now <rfc3339>] [--json]                   Recommend a provider from explicit quota snapshots
   decide  --class=<c> --role=<r> [--data=<sensitivity>] [--harness=<h>] --registry=<path>
                                                     Registry-based routing decision (constraint-enforced)
   record-evidence --kind=escalation|gate ...        Record an escalation/gate evidence event (observable via 'list')
@@ -51,6 +54,8 @@ On a non-zero exit the caller MUST halt; it MUST NOT fall back to a native model
 	}
 
 	switch args[0] {
+	case "pick":
+		return cmdRoutePick(args[1:])
 	case "decide":
 		return cmdRouteDecide(ctx, args[1:])
 	case "record-evidence":
