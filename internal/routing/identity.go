@@ -277,8 +277,9 @@ func modelLab(identity string) string {
 
 // crossLabFirst stably moves candidates from a frontier lab other than the
 // producer's ahead of the rest, so a review role reaches a frontier lab before a
-// smaller one. Same-lab seats are already gone. Non-frontier labs keep their policy position. Policy order is
-// otherwise preserved, and a nil reorder means the order did not change.
+// smaller one. Same-lab seats are already gone from review roles. Non-frontier
+// labs keep their policy position. Policy order is otherwise preserved, and a
+// nil reorder means the order did not change.
 func (r *Resolver) crossLabFirst(eligible []DispatchCandidate, producerDispatched, producerModel string) ([]DispatchCandidate, *CandidateReorder) {
 	producerLab := r.cfg.modelLabFor(producerDispatched, producerModel)
 	if producerLab == "" {

@@ -5,7 +5,7 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-sol",
@@ -96,7 +96,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -110,21 +126,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -147,7 +149,7 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -166,6 +168,20 @@ exit: 0
         "description": "Sealed first-pass review by a provider/model other than the producer"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "crosslab-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "cross-lab-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "xhigh",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
     },
     {
       "profile_ref": "validation-sol",
@@ -234,19 +250,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "cross-lab-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "xhigh",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -264,7 +267,6 @@ exit: 0
   ],
   "cross_lab_reorder": {
     "from": [
-      "crosslab-astra",
       "crosslab-opus",
       "validation-kimi",
       "validation-opus",
@@ -274,7 +276,6 @@ exit: 0
       "crosslab-opus",
       "validation-opus",
       "validation-sonnet",
-      "crosslab-astra",
       "validation-kimi"
     ]
   },
@@ -300,7 +301,26 @@ exit: 0
 {
   "producer_identity": "gpt-6-astra",
   "producer_model": "gpt-6-astra",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "validation-sol",
+      "profile": {
+        "model_identity": "gpt-6.1-sol",
+        "role": "validation",
+        "backend": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-opus",
+          "validation-sonnet"
+        ],
+        "description": "Codex validation fallback when its resolved model differs from the producer"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "validation",
   "profile_ref": "validation-opus",
   "profile": {
@@ -332,22 +352,6 @@ exit: 0
           "validation-kimi"
         ],
         "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
-      "profile_ref": "validation-sol",
-      "profile": {
-        "model_identity": "gpt-6.1-sol",
-        "role": "validation",
-        "backend": "codex",
-        "model": "gpt-6.1-sol",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-opus",
-          "validation-sonnet"
-        ],
-        "description": "Codex validation fallback when its resolved model differs from the producer"
       }
     },
     {
@@ -388,7 +392,7 @@ exit: 0
 {
   "producer_identity": "gpt-6-astra",
   "producer_model": "gpt-6-astra",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "review-astra",
@@ -441,9 +445,26 @@ exit: 0
 {
   "producer_identity": "gpt-6-astra",
   "producer_model": "gpt-6-astra",
-  "validator_relationship": "different-model",
-  "fallback_reason": "cross_lab_reorder",
+  "validator_relationship": "different-lab",
+  "fallback_reason": "producer_lab_conflict",
   "excluded": [
+    {
+      "profile_ref": "crosslab-sol",
+      "profile": {
+        "model_identity": "gpt-6.1-sol",
+        "role": "cross-lab-review",
+        "backend": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "crosslab-astra",
+          "crosslab-opus"
+        ],
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
+    },
     {
       "profile_ref": "crosslab-astra",
       "profile": {
@@ -457,6 +478,23 @@ exit: 0
         "description": "Sealed first-pass review by a provider/model other than the producer"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sol",
+      "profile": {
+        "model_identity": "gpt-6.1-sol",
+        "role": "validation",
+        "backend": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-opus",
+          "validation-sonnet"
+        ],
+        "description": "Codex validation fallback when its resolved model differs from the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -508,22 +546,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-sol",
-      "profile": {
-        "model_identity": "gpt-6.1-sol",
-        "role": "cross-lab-review",
-        "backend": "codex",
-        "model": "gpt-6.1-sol",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "crosslab-astra",
-          "crosslab-opus"
-        ],
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -537,30 +559,12 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sol",
-      "profile": {
-        "model_identity": "gpt-6.1-sol",
-        "role": "validation",
-        "backend": "codex",
-        "model": "gpt-6.1-sol",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-opus",
-          "validation-sonnet"
-        ],
-        "description": "Codex validation fallback when its resolved model differs from the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
     "from": [
-      "crosslab-sol",
       "crosslab-opus",
       "validation-kimi",
-      "validation-sol",
       "validation-opus",
       "validation-sonnet"
     ],
@@ -568,9 +572,7 @@ exit: 0
       "crosslab-opus",
       "validation-opus",
       "validation-sonnet",
-      "crosslab-sol",
-      "validation-kimi",
-      "validation-sol"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -595,7 +597,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -615,6 +617,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -634,22 +653,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -665,18 +668,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -699,7 +690,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -753,7 +744,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -788,6 +779,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -849,22 +857,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -872,15 +864,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -905,9 +895,27 @@ exit: 0
 {
   "producer_identity": "claude-sonnet-5-5",
   "producer_model": "claude-sonnet-5-5",
-  "validator_relationship": "different-model",
-  "fallback_reason": "cross_lab_reorder",
+  "validator_relationship": "different-lab",
+  "fallback_reason": "producer_lab_conflict",
   "excluded": [
+    {
+      "profile_ref": "validation-opus",
+      "profile": {
+        "model_identity": "claude-opus-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sonnet",
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Independent validator for Codex-produced work"
+      },
+      "reason": "producer_lab_conflict"
+    },
     {
       "profile_ref": "validation-sonnet",
       "profile": {
@@ -943,23 +951,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-opus",
-      "profile": {
-        "model_identity": "claude-opus-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-opus-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sonnet",
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Independent validator for Codex-produced work"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -975,18 +966,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-opus",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-opus",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -1009,21 +988,9 @@ exit: 0
 {
   "producer_identity": "claude-sonnet-5-5",
   "producer_model": "claude-sonnet-5-5",
-  "validator_relationship": "different-model",
-  "fallback_reason": "cross_lab_reorder",
-  "requested_role": "plan-review",
-  "profile_ref": "review-astra",
-  "profile": {
-    "model_identity": "gpt-6-astra",
-    "role": "plan-review",
-    "backend": "codex",
-    "model": "gpt-6-astra",
-    "reasoning_effort": "medium",
-    "service_tier": "standard",
-    "minimum_codex_version": "0.153.1",
-    "description": "Cross-lab reviewer for Claude-authored plans"
-  },
-  "fallback_chain": [
+  "validator_relationship": "different-lab",
+  "fallback_reason": "producer_lab_conflict",
+  "excluded": [
     {
       "profile_ref": "review-opus",
       "profile": {
@@ -1036,19 +1003,23 @@ exit: 0
         "fallbacks": [
           "review-astra"
         ]
-      }
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "review-opus",
-      "review-astra"
-    ],
-    "to": [
-      "review-astra",
-      "review-opus"
-    ]
+  "requested_role": "plan-review",
+  "profile_ref": "review-astra",
+  "profile": {
+    "model_identity": "gpt-6-astra",
+    "role": "plan-review",
+    "backend": "codex",
+    "model": "gpt-6-astra",
+    "reasoning_effort": "medium",
+    "service_tier": "standard",
+    "minimum_codex_version": "0.153.1",
+    "description": "Cross-lab reviewer for Claude-authored plans"
   },
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -1071,8 +1042,42 @@ exit: 0
 {
   "producer_identity": "claude-sonnet-5-5",
   "producer_model": "claude-sonnet-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
+    {
+      "profile_ref": "crosslab-opus",
+      "profile": {
+        "model_identity": "claude-opus-5-5",
+        "role": "cross-lab-review",
+        "backend": "claude",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-kimi"
+        ],
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
+    },
+    {
+      "profile_ref": "validation-opus",
+      "profile": {
+        "model_identity": "claude-opus-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sonnet",
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Independent validator for Codex-produced work"
+      },
+      "reason": "producer_lab_conflict"
+    },
     {
       "profile_ref": "validation-sonnet",
       "profile": {
@@ -1137,21 +1142,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-opus",
-      "profile": {
-        "model_identity": "claude-opus-5-5",
-        "role": "cross-lab-review",
-        "backend": "claude",
-        "model": "claude-opus-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-kimi"
-        ],
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -1165,41 +1155,20 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-opus",
-      "profile": {
-        "model_identity": "claude-opus-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-opus-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sonnet",
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Independent validator for Codex-produced work"
-      }
     }
   ],
   "cross_lab_reorder": {
     "from": [
       "crosslab-sol",
       "crosslab-astra",
-      "crosslab-opus",
       "validation-kimi",
-      "validation-sol",
-      "validation-opus"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "crosslab-opus",
-      "validation-kimi",
-      "validation-opus"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -1224,7 +1193,7 @@ exit: 0
 {
   "producer_identity": "opus",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -1244,6 +1213,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -1263,22 +1249,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -1294,18 +1264,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -1328,7 +1286,7 @@ exit: 0
 {
   "producer_identity": "opus",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -1382,7 +1340,7 @@ exit: 0
 {
   "producer_identity": "opus",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -1417,6 +1375,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -1478,22 +1453,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -1501,15 +1460,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -1534,9 +1491,27 @@ exit: 0
 {
   "producer_identity": "sonnet",
   "producer_model": "claude-sonnet-5-5",
-  "validator_relationship": "different-model",
-  "fallback_reason": "cross_lab_reorder",
+  "validator_relationship": "different-lab",
+  "fallback_reason": "producer_lab_conflict",
   "excluded": [
+    {
+      "profile_ref": "validation-opus",
+      "profile": {
+        "model_identity": "claude-opus-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sonnet",
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Independent validator for Codex-produced work"
+      },
+      "reason": "producer_lab_conflict"
+    },
     {
       "profile_ref": "validation-sonnet",
       "profile": {
@@ -1572,23 +1547,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-opus",
-      "profile": {
-        "model_identity": "claude-opus-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-opus-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sonnet",
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Independent validator for Codex-produced work"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -1604,18 +1562,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-opus",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-opus",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -1638,21 +1584,9 @@ exit: 0
 {
   "producer_identity": "sonnet",
   "producer_model": "claude-sonnet-5-5",
-  "validator_relationship": "different-model",
-  "fallback_reason": "cross_lab_reorder",
-  "requested_role": "plan-review",
-  "profile_ref": "review-astra",
-  "profile": {
-    "model_identity": "gpt-6-astra",
-    "role": "plan-review",
-    "backend": "codex",
-    "model": "gpt-6-astra",
-    "reasoning_effort": "medium",
-    "service_tier": "standard",
-    "minimum_codex_version": "0.153.1",
-    "description": "Cross-lab reviewer for Claude-authored plans"
-  },
-  "fallback_chain": [
+  "validator_relationship": "different-lab",
+  "fallback_reason": "producer_lab_conflict",
+  "excluded": [
     {
       "profile_ref": "review-opus",
       "profile": {
@@ -1665,19 +1599,23 @@ exit: 0
         "fallbacks": [
           "review-astra"
         ]
-      }
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "review-opus",
-      "review-astra"
-    ],
-    "to": [
-      "review-astra",
-      "review-opus"
-    ]
+  "requested_role": "plan-review",
+  "profile_ref": "review-astra",
+  "profile": {
+    "model_identity": "gpt-6-astra",
+    "role": "plan-review",
+    "backend": "codex",
+    "model": "gpt-6-astra",
+    "reasoning_effort": "medium",
+    "service_tier": "standard",
+    "minimum_codex_version": "0.153.1",
+    "description": "Cross-lab reviewer for Claude-authored plans"
   },
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -1700,8 +1638,42 @@ exit: 0
 {
   "producer_identity": "sonnet",
   "producer_model": "claude-sonnet-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
+    {
+      "profile_ref": "crosslab-opus",
+      "profile": {
+        "model_identity": "claude-opus-5-5",
+        "role": "cross-lab-review",
+        "backend": "claude",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-kimi"
+        ],
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
+    },
+    {
+      "profile_ref": "validation-opus",
+      "profile": {
+        "model_identity": "claude-opus-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sonnet",
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Independent validator for Codex-produced work"
+      },
+      "reason": "producer_lab_conflict"
+    },
     {
       "profile_ref": "validation-sonnet",
       "profile": {
@@ -1766,21 +1738,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-opus",
-      "profile": {
-        "model_identity": "claude-opus-5-5",
-        "role": "cross-lab-review",
-        "backend": "claude",
-        "model": "claude-opus-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-kimi"
-        ],
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -1794,41 +1751,20 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-opus",
-      "profile": {
-        "model_identity": "claude-opus-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-opus-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sonnet",
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Independent validator for Codex-produced work"
-      }
     }
   ],
   "cross_lab_reorder": {
     "from": [
       "crosslab-sol",
       "crosslab-astra",
-      "crosslab-opus",
       "validation-kimi",
-      "validation-sol",
-      "validation-opus"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "crosslab-opus",
-      "validation-kimi",
-      "validation-opus"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -1853,7 +1789,7 @@ exit: 0
 {
   "producer_identity": "k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-kimi",
@@ -1944,7 +1880,7 @@ exit: 0
 {
   "producer_identity": "k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -1995,7 +1931,7 @@ exit: 0
 {
   "producer_identity": "k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-kimi",
@@ -2130,7 +2066,7 @@ exit: 0
 {
   "producer_identity": "kimi/k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-kimi",
@@ -2221,7 +2157,7 @@ exit: 0
 {
   "producer_identity": "kimi/k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -2272,7 +2208,7 @@ exit: 0
 {
   "producer_identity": "kimi/k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-kimi",
@@ -2407,7 +2343,7 @@ exit: 0
 {
   "producer_identity": "kimi-code/k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-kimi",
@@ -2498,7 +2434,7 @@ exit: 0
 {
   "producer_identity": "kimi-code/k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -2549,7 +2485,7 @@ exit: 0
 {
   "producer_identity": "kimi-code/k3",
   "producer_model": "kimi-code/k3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-kimi",
@@ -2684,7 +2620,7 @@ exit: 0
 {
   "producer_identity": "codex/gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-sol",
@@ -2775,7 +2711,23 @@ exit: 0
 {
   "producer_identity": "codex/gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -2789,21 +2741,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -2826,7 +2764,7 @@ exit: 0
 {
   "producer_identity": "codex/gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -2845,6 +2783,20 @@ exit: 0
         "description": "Sealed first-pass review by a provider/model other than the producer"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "crosslab-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "cross-lab-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "xhigh",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
     },
     {
       "profile_ref": "validation-sol",
@@ -2913,19 +2865,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "cross-lab-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "xhigh",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -2943,7 +2882,6 @@ exit: 0
   ],
   "cross_lab_reorder": {
     "from": [
-      "crosslab-astra",
       "crosslab-opus",
       "validation-kimi",
       "validation-opus",
@@ -2953,7 +2891,6 @@ exit: 0
       "crosslab-opus",
       "validation-opus",
       "validation-sonnet",
-      "crosslab-astra",
       "validation-kimi"
     ]
   },
@@ -2979,7 +2916,7 @@ exit: 0
 {
   "producer_identity": "openai:gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-sol",
@@ -3070,7 +3007,23 @@ exit: 0
 {
   "producer_identity": "openai:gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -3084,21 +3037,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -3121,7 +3060,7 @@ exit: 0
 {
   "producer_identity": "openai:gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -3140,6 +3079,20 @@ exit: 0
         "description": "Sealed first-pass review by a provider/model other than the producer"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "crosslab-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "cross-lab-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "xhigh",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
     },
     {
       "profile_ref": "validation-sol",
@@ -3208,19 +3161,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "cross-lab-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "xhigh",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -3238,7 +3178,6 @@ exit: 0
   ],
   "cross_lab_reorder": {
     "from": [
-      "crosslab-astra",
       "crosslab-opus",
       "validation-kimi",
       "validation-opus",
@@ -3248,7 +3187,6 @@ exit: 0
       "crosslab-opus",
       "validation-opus",
       "validation-sonnet",
-      "crosslab-astra",
       "validation-kimi"
     ]
   },
@@ -3274,7 +3212,7 @@ exit: 0
 {
   "producer_identity": "anthropic/claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -3294,6 +3232,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -3313,22 +3268,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -3344,18 +3283,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -3378,7 +3305,7 @@ exit: 0
 {
   "producer_identity": "anthropic/claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -3432,7 +3359,7 @@ exit: 0
 {
   "producer_identity": "anthropic/claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -3467,6 +3394,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -3528,22 +3472,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -3551,15 +3479,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -3584,7 +3510,7 @@ exit: 0
 {
   "producer_identity": "claude-code/claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -3604,6 +3530,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -3623,22 +3566,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -3654,18 +3581,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -3688,7 +3603,7 @@ exit: 0
 {
   "producer_identity": "claude-code/claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -3742,7 +3657,7 @@ exit: 0
 {
   "producer_identity": "claude-code/claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -3777,6 +3692,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -3838,22 +3770,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -3861,15 +3777,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -3894,7 +3808,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5[1m]",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -3914,6 +3828,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -3933,22 +3864,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -3964,18 +3879,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -3998,7 +3901,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5[1m]",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4052,7 +3955,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5[1m]",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -4087,6 +3990,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -4148,22 +4068,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -4171,15 +4075,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -4204,7 +4106,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5[200k]",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4224,6 +4126,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -4243,22 +4162,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -4274,18 +4177,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -4308,7 +4199,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5[200k]",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4362,7 +4253,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5[200k]",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -4397,6 +4288,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -4458,22 +4366,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -4481,15 +4373,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -4514,7 +4404,7 @@ exit: 0
 {
   "producer_identity": "CLAUDE-OPUS-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4534,6 +4424,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -4553,22 +4460,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -4584,18 +4475,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -4618,7 +4497,7 @@ exit: 0
 {
   "producer_identity": "CLAUDE-OPUS-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4672,7 +4551,7 @@ exit: 0
 {
   "producer_identity": "CLAUDE-OPUS-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -4707,6 +4586,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -4768,22 +4664,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -4791,15 +4671,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -4824,7 +4702,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5-2026-09-25",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4844,6 +4722,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -4863,22 +4758,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -4894,18 +4773,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -4928,7 +4795,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5-2026-09-25",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -4982,7 +4849,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5-2026-09-25",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -5017,6 +4884,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -5078,22 +4962,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -5101,15 +4969,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -5134,7 +5000,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5-20260925",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -5154,6 +5020,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -5173,22 +5056,6 @@ exit: 0
   },
   "fallback_chain": [
     {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -5204,18 +5071,6 @@ exit: 0
       }
     }
   ],
-  "cross_lab_reorder": {
-    "from": [
-      "validation-sonnet",
-      "validation-sol",
-      "validation-kimi"
-    ],
-    "to": [
-      "validation-sol",
-      "validation-sonnet",
-      "validation-kimi"
-    ]
-  },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -5238,7 +5093,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5-20260925",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -5292,7 +5147,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5-20260925",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -5327,6 +5182,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -5388,22 +5260,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -5411,15 +5267,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -5444,7 +5298,7 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol-2026-09-29",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-sol",
@@ -5535,7 +5389,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol-2026-09-29",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -5549,21 +5419,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -5586,7 +5442,7 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol-2026-09-29",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -5605,6 +5461,20 @@ exit: 0
         "description": "Sealed first-pass review by a provider/model other than the producer"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "crosslab-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "cross-lab-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "xhigh",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Sealed first-pass review by a provider/model other than the producer"
+      },
+      "reason": "producer_lab_conflict"
     },
     {
       "profile_ref": "validation-sol",
@@ -5673,19 +5543,6 @@ exit: 0
       }
     },
     {
-      "profile_ref": "crosslab-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "cross-lab-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "xhigh",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Sealed first-pass review by a provider/model other than the producer"
-      }
-    },
-    {
       "profile_ref": "validation-kimi",
       "profile": {
         "model_identity": "kimi-code/k3",
@@ -5703,7 +5560,6 @@ exit: 0
   ],
   "cross_lab_reorder": {
     "from": [
-      "crosslab-astra",
       "crosslab-opus",
       "validation-kimi",
       "validation-opus",
@@ -5713,7 +5569,6 @@ exit: 0
       "crosslab-opus",
       "validation-opus",
       "validation-sonnet",
-      "crosslab-astra",
       "validation-kimi"
     ]
   },
@@ -5739,7 +5594,7 @@ exit: 0
 {
   "producer_identity": "gemini-3",
   "producer_model": "gemini-3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "requested_role": "validation",
   "profile_ref": "validation-opus",
   "profile": {
@@ -5827,7 +5682,7 @@ exit: 0
 {
   "producer_identity": "gemini-3",
   "producer_model": "gemini-3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -5878,7 +5733,7 @@ exit: 0
 {
   "producer_identity": "gemini-3",
   "producer_model": "gemini-3",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "requested_role": "cross-lab-review",
   "profile_ref": "crosslab-sol",
   "profile": {

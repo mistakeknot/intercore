@@ -188,23 +188,24 @@ func TestReviewHoldsWhenOnlyTheProducersLabIsAvailable(t *testing.T) {
 
 func TestCrossLabFirstReorderCanLeaveThePrimaryUnchanged(t *testing.T) {
 	cfg := crossLabConfig()
-	// Give Sol frontier-lab company from a third lab (Moonshot/Kimi), and put
-	// Sol first in policy order. The reorder still promotes Kimi ahead of the
-	// same-lab Claude seats (a real order change, recorded below), but since
-	// Sol was already first, the primary never moves and FallbackReason must
-	// stay untouched.
+	// Give Sol frontier-lab company from a third lab (Moonshot/Kimi), put Sol
+	// first in policy order, and seat a Gemini model from a non-frontier lab
+	// between them. The reorder still promotes Kimi ahead of Gemini (a real
+	// order change, recorded below), but since Sol was already first, the
+	// primary never moves and FallbackReason must stay untouched.
 	cfg.Reasoning.FrontierModels = append(cfg.Reasoning.FrontierModels, "kimi-code/k3")
 	cfg.Dispatch.Roles["validation"] = "sol"
-	cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "codex", Model: "gpt-6-sol", ReasoningEffort: "high", Fallbacks: []string{"opus", "sonnet", "kimi"}}
+	cfg.Dispatch.Tiers["sol"] = DispatchProfile{Backend: "codex", Model: "gpt-6-sol", ReasoningEffort: "high", Fallbacks: []string{"sonnet", "flash", "kimi"}}
+	cfg.Dispatch.Tiers["flash"] = DispatchProfile{Backend: "gemini", Model: "gemini-4-flash", ReasoningEffort: "high"}
 
 	got, err := NewResolver(cfg).ResolveDispatchRoleForProducer("validation", "claude-fable-5-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"sol", "kimi", "opus", "sonnet"}; !slices.Equal(refsOf(got), want) {
+	if want := []string{"sol", "kimi", "flash"}; !slices.Equal(refsOf(got), want) {
 		t.Fatalf("order %v, want %v", refsOf(got), want)
 	}
-	if got.CrossLabReorder == nil || !slices.Equal(got.CrossLabReorder.From, []string{"sol", "opus", "sonnet", "kimi"}) {
+	if got.CrossLabReorder == nil || !slices.Equal(got.CrossLabReorder.From, []string{"sol", "flash", "kimi"}) {
 		t.Fatalf("reorder not recorded: %#v", got.CrossLabReorder)
 	}
 	if got.FallbackReason != "" {
@@ -428,7 +429,7 @@ func TestSnapshotPinAliasStillResolvesToItsDatedTarget(t *testing.T) {
 // every lab.
 func TestDatedProfileWithAliasedUndatedNameDispatchesTheAliasTarget(t *testing.T) {
 	for _, tc := range []struct{ name, model, alias, producer, wantModel string }{
-		{"gpt to claude", "gpt-6-sol-20261101", "gpt-6-sol", "claude-fable-5-1", "claude-opus-5"},
+		{"gpt to claude", "gpt-6-sol-20261101", "gpt-6-sol", "kimi-code/k3", "claude-opus-5"},
 		{"gemini to claude", "gemini-4-flash-2026-11-01", "gemini-4-flash", "gemini-4-neon", "claude-opus-5"},
 		{"dashed gemini date to claude", "gemini-4-flash-20261101", "gemini-4-flash", "gemini-4-neon", "claude-opus-5"},
 	} {
@@ -441,7 +442,7 @@ func TestDatedProfileWithAliasedUndatedNameDispatchesTheAliasTarget(t *testing.T
 				t.Fatal(err)
 			}
 			c, ok := candidateByRef(got, "sol")
-			if tc.producer == "claude-fable-5-1" && !ok {
+			if tc.producer == "kimi-code/k3" && !ok {
 				t.Fatalf("sol seat missing: %#v", got)
 			}
 			if ok && (c.Profile.Model != tc.wantModel || c.Profile.ModelIdentity != tc.wantModel) {

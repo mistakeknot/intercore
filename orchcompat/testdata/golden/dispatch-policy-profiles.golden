@@ -191,7 +191,7 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -285,7 +285,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "validation-opus",
@@ -304,6 +304,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "validation",
@@ -322,22 +339,6 @@ exit: 0
     "description": "Codex validation fallback when its resolved model differs from the producer"
   },
   "fallback_chain": [
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
-    },
     {
       "profile_ref": "validation-kimi",
       "profile": {

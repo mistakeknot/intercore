@@ -263,20 +263,25 @@ func TestReasoningEffortExclusionPreservesFallbackAttribution(t *testing.T) {
 		name, bad, producer, want, reason string
 		otherLab                          bool
 	}{
-		{"promoted-primary", "sol", "claude-fable-5-1", "opus", "reasoning_contract", false},
-		{"policy-primary", "opus", "claude-fable-5-1", "sol", "reasoning_contract", false},
-		{"surviving-reorder", "opus", "claude-fable-5-1", "sol", "reasoning_contract", true},
-		{"producer-conflict", "sol", "claude-opus-5", "sonnet", "producer_model_conflict", false},
+		{"promoted-primary", "sol", "claude-fable-5-1", "k3", "reasoning_contract", false},
+		{"policy-primary", "k3", "claude-fable-5-1", "sol", "reasoning_contract", false},
+		{"surviving-reorder", "k3", "claude-fable-5-1", "sol", "reasoning_contract", true},
+		{"producer-conflict", "sol", "kimi-code/k3", "opus", "producer_model_conflict", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := crossLabConfigOpusFallsBackToSolFirst()
+			cfg := crossLabConfigK3FallsBackToSolFirst()
 			cfg.Reasoning.FrontierReasons = []string{"foundational-invariants"}
 			cfg.Dispatch.EffortFloors = map[string]string{"foundational-invariants": "high"}
-			if tc.producer == "claude-opus-5" {
-				setEffort(cfg, "opus", "medium")
+			if tc.producer == "kimi-code/k3" {
+				setEffort(cfg, "k3", "medium")
 			}
 			if tc.otherLab {
-				cfg.Reasoning.FrontierModels = append(cfg.Reasoning.FrontierModels, "kimi-code/k3")
+				addTerraAfterK2(cfg)
+				// K2 has no effort adapter, so a floor would drop it. A second
+				// K3 seat survives and keeps a non-frontier lab in the chain.
+				k2 := cfg.Dispatch.Tiers["k3"]
+				k2.Fallbacks = nil
+				cfg.Dispatch.Tiers["k2"] = k2
 			}
 			p := cfg.Dispatch.Tiers[tc.bad]
 			p.Backend = "main"
@@ -288,7 +293,7 @@ func TestReasoningEffortExclusionPreservesFallbackAttribution(t *testing.T) {
 			if (d.CrossLabReorder != nil) != tc.otherLab {
 				t.Fatalf("reorder = %+v", d.CrossLabReorder)
 			}
-			if tc.producer == "claude-opus-5" && (d.Excluded[0].Reason != "producer_model_conflict" || d.Excluded[0].Profile.ReasoningEffort != "medium" || slices.ContainsFunc(d.EffortFloorsApplied, func(a EffortFloorApplication) bool { return a.ProfileRef == "opus" })) {
+			if tc.producer == "kimi-code/k3" && (d.Excluded[0].Reason != "producer_model_conflict" || d.Excluded[0].Profile.ReasoningEffort != "medium" || slices.ContainsFunc(d.EffortFloorsApplied, func(a EffortFloorApplication) bool { return a.ProfileRef == "k3" })) {
 				t.Fatalf("upstream conflict changed: %+v", d.Excluded)
 			}
 		})
@@ -387,7 +392,7 @@ func TestReasoningEffortOverrideTargetsResolvedPrimaryOnly(t *testing.T) {
 			role, producer, selected := "validation", "claude-fable-5-1", "sol"
 			if filter == "unavailable" {
 				c.AvailableModels = []string{"claude-opus-5", "claude-sonnet-5", "kimi-code/k3"}
-				selected = "opus"
+				selected = "kimi"
 			}
 			if filter == "frontier" {
 				role = "planning"
@@ -645,18 +650,18 @@ func TestPolicyPathPreservesSymlinkParentTraversal(t *testing.T) {
 }
 
 func TestReasoningContractRecomputesReasonWhenItExcludesTheReorderedPrimary(t *testing.T) {
-	// The cross-lab reorder promotes Sol (a non-Claude frontier lab) ahead of
-	// Opus for a Claude producer. But the reasoning contract's availability
-	// filter then drops Sol, reverting the primary to Opus — the same pick the
-	// unreordered policy would have made. "cross_lab_reorder" no longer
-	// explains that pick; it must be recomputed to "reasoning_contract".
-	c := DecisionContext{AvailableModels: []string{"claude-opus-5", "claude-sonnet-5", "kimi-code/k3", "claude-fable-5-1"}}
-	got, err := NewResolver(crossLabConfig()).ResolveDecision("validation", "claude-fable-5-1", "", c)
+	// The cross-lab reorder promotes Sol (a frontier lab) ahead of K3 for a
+	// Claude producer. But the reasoning contract's availability filter then
+	// drops Sol, reverting the primary to K3, the same pick the unreordered
+	// policy would have made. "cross_lab_reorder" no longer explains that pick;
+	// it must be recomputed to "reasoning_contract".
+	c := DecisionContext{AvailableModels: []string{"kimi-code/k3", "kimi-code/k2", "claude-fable-5-1"}}
+	got, err := NewResolver(crossLabConfigK3FallsBackToSolFirst()).ResolveDecision("validation", "claude-fable-5-1", "", c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Profile.Model != "claude-opus-5" {
-		t.Fatalf("selected %q, want claude-opus-5", got.Profile.Model)
+	if got.Profile.Model != "kimi-code/k3" {
+		t.Fatalf("selected %q, want kimi-code/k3", got.Profile.Model)
 	}
 	if got.CrossLabReorder != nil {
 		t.Fatalf("the promoted seat was excluded; no reorder should remain: %#v", got.CrossLabReorder)
@@ -666,39 +671,45 @@ func TestReasoningContractRecomputesReasonWhenItExcludesTheReorderedPrimary(t *t
 	}
 }
 
-// crossLabConfigOpusFallsBackToSolFirst mirrors crossLabConfig but lists Sol
-// ahead of Sonnet in Opus's fallbacks, so a cross-lab reorder that only
-// promotes Sol (Case B) or Sol and Kimi (Case C) leaves Opus itself excluded
-// deeper in the chain rather than moved. This isolates "the policy primary
-// (Opus) got excluded by the contract" from "the reorder's primary got
-// excluded by the contract", which TestReasoningContractRecomputesReasonWhenItExcludesTheReorderedPrimary
-// already covers.
-func crossLabConfigOpusFallsBackToSolFirst() *Config {
+// crossLabConfigK3FallsBackToSolFirst puts a Kimi seat first, then Sol, a
+// second Kimi seat and Opus. Moonshot is not a frontier lab here, so for a
+// Claude producer both Kimi seats stay eligible and the cross-lab reorder
+// promotes Sol past K3. That isolates "the policy primary (K3) got excluded by
+// the contract" from "the reorder's primary got excluded by the contract".
+func crossLabConfigK3FallsBackToSolFirst() *Config {
 	return &Config{
 		Reasoning: ReasoningPolicy{FrontierModels: []string{"gpt-6-astra", "claude-fable-5-1", "claude-opus-5"}},
 		Dispatch: DispatchConfig{
-			ModelAliases:  map[string]string{"opus": "claude-opus-5"},
-			Roles:         map[string]string{"validation": "opus"},
+			Roles:         map[string]string{"validation": "k3"},
 			CrossLabFirst: []string{"validation"},
 			Tiers: map[string]DispatchProfile{
-				"opus":   {Backend: "claude", Model: "opus", ReasoningEffort: "high", Fallbacks: []string{"sol", "sonnet", "kimi"}},
-				"sonnet": {Backend: "claude", Model: "claude-sonnet-5", ReasoningEffort: "high"},
-				"sol":    {Backend: "codex", Model: "gpt-6-sol", ReasoningEffort: "high"},
-				"kimi":   {Backend: "kimi", Model: "kimi-code/k3", ReasoningEffort: "high"},
+				"k3":   {Backend: "kimi", Model: "kimi-code/k3", ReasoningEffort: "high", Fallbacks: []string{"sol", "k2", "opus"}},
+				"k2":   {Backend: "kimi", Model: "kimi-code/k2", ReasoningEffort: "high"},
+				"sol":  {Backend: "codex", Model: "gpt-6-sol", ReasoningEffort: "high"},
+				"opus": {Backend: "claude", Model: "claude-opus-5", ReasoningEffort: "high"},
 			},
 		},
 	}
 }
 
+// addTerraAfterK2 seats a second frontier-lab model behind the non-frontier K2,
+// so a cross-lab reorder still changes the order once K3 is gone.
+func addTerraAfterK2(cfg *Config) {
+	cfg.Dispatch.Tiers["terra"] = DispatchProfile{Backend: "codex", Model: "gpt-6-terra", ReasoningEffort: "high"}
+	k3 := cfg.Dispatch.Tiers["k3"]
+	k3.Fallbacks = append(k3.Fallbacks, "terra")
+	cfg.Dispatch.Tiers["k3"] = k3
+}
+
 func TestReasoningContractRestoresReasonWhenTrimmedReorderCollapsesToNil(t *testing.T) {
-	// Case B (R2-1): Opus is unavailable. The reorder already promoted Sol
-	// ahead of Opus, so Sol was primary before and after the contract filter —
-	// the reorder itself never moves. But Opus, the un-reordered policy
+	// Case B (R2-1): K3 is unavailable. The reorder already promoted Sol
+	// ahead of K3, so Sol was primary before and after the contract filter —
+	// the reorder itself never moves. But K3, the un-reordered policy
 	// primary, was still excluded by the contract, so this must still read
 	// "reasoning_contract", not "" (comparing only against the post-reorder
 	// primary would wrongly clear it).
-	c := DecisionContext{AvailableModels: []string{"gpt-6-sol", "claude-sonnet-5", "kimi-code/k3", "claude-fable-5-1"}}
-	got, err := NewResolver(crossLabConfigOpusFallsBackToSolFirst()).ResolveDecision("validation", "claude-fable-5-1", "", c)
+	c := DecisionContext{AvailableModels: []string{"gpt-6-sol", "kimi-code/k2", "gpt-6-terra", "claude-fable-5-1"}}
+	got, err := NewResolver(crossLabConfigK3FallsBackToSolFirst()).ResolveDecision("validation", "claude-fable-5-1", "", c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,15 +725,15 @@ func TestReasoningContractRestoresReasonWhenTrimmedReorderCollapsesToNil(t *test
 }
 
 func TestReasoningContractStaysReasoningContractWhenTrimmedReorderKeepsSamePrimary(t *testing.T) {
-	// Case C (R2-1): same as Case B, but Kimi's lab is also a frontier lab, so
-	// the reorder additionally promotes Kimi ahead of Sonnet. The trimmed
-	// reorder survives (From[0]==To[0]=="sol", but the rest of the order still
-	// differs), which used to make the reset think "cross_lab_reorder" was
-	// still valid. It must resolve to "reasoning_contract": Opus, the
-	// un-reordered policy primary, was excluded by the contract.
-	cfg := crossLabConfigOpusFallsBackToSolFirst()
-	cfg.Reasoning.FrontierModels = append(cfg.Reasoning.FrontierModels, "kimi-code/k3")
-	c := DecisionContext{AvailableModels: []string{"gpt-6-sol", "claude-sonnet-5", "kimi-code/k3", "claude-fable-5-1"}}
+	// Case C (R2-1): same as Case B, but with a second frontier-lab seat (Terra)
+	// that the reorder promotes ahead of K2. The trimmed reorder survives
+	// (From[0]==To[0]=="sol", but the rest of the order still differs), which
+	// used to make the reset think "cross_lab_reorder" was still valid. It must
+	// resolve to "reasoning_contract": K3, the un-reordered policy primary, was
+	// excluded by the contract.
+	cfg := crossLabConfigK3FallsBackToSolFirst()
+	addTerraAfterK2(cfg)
+	c := DecisionContext{AvailableModels: []string{"gpt-6-sol", "kimi-code/k2", "gpt-6-terra", "claude-fable-5-1"}}
 	got, err := NewResolver(cfg).ResolveDecision("validation", "claude-fable-5-1", "", c)
 	if err != nil {
 		t.Fatal(err)
@@ -787,13 +798,20 @@ func TestReasoningEffortFloorExemptionsSkipOnlyExemptRoleAndReason(t *testing.T)
 
 func TestReasoningEffortFloorExemptionsKeyOnRequestedRoleAcrossChain(t *testing.T) {
 	cfg := effortConfig()
+	// Kimi is outside the frontier labs, so the reorder moves both medium Claude
+	// seats ahead of it: one as primary and one as a fallback.
+	cfg.Dispatch.Tiers["sonnet"] = DispatchProfile{Backend: "claude", Model: "claude-sonnet-5", ReasoningEffort: "medium"}
+	kimi := cfg.Dispatch.Tiers["kimi"]
+	kimi.Fallbacks = []string{"opus", "sonnet"}
+	cfg.Dispatch.Tiers["kimi"] = kimi
+	cfg.Dispatch.Roles["validation"] = "kimi"
 	// Every tier declares the same candidate role, so only the requested role
 	// can tell the two requests apart.
 	for ref, p := range cfg.Dispatch.Tiers {
 		p.Role = "validation"
 		cfg.Dispatch.Tiers[ref] = p
 	}
-	cfg.Dispatch.Roles["cross-lab-review"] = "astra"
+	cfg.Dispatch.Roles["cross-lab-review"] = "kimi"
 	cfg.Dispatch.CrossLabFirst = []string{"validation", "cross-lab-review"}
 	cfg.Dispatch.EffortFloorExemptions = map[string][]string{"cross-lab-review": {"difficult-verification"}}
 	ctx := effortContext("difficult-verification")
