@@ -39,6 +39,10 @@ func pickFile(path string) []byte {
 }
 
 func cmdRoutePick(args []string) int {
+	return runRoutePick(args, routing.PickPolicySHA256)
+}
+
+func runRoutePick(args []string, policySHA256 string) int {
 	// Unlike the legacy --key=value parser, accept separate values too.
 	fs := flag.NewFlagSet("pick", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -86,11 +90,12 @@ func cmdRoutePick(args []string) int {
 	if !q.Valid() {
 		return 3
 	}
-	if *policy != "" && fmt.Sprintf("%x", sha256.Sum256(pickFile(*policy))) != routing.PickPolicySHA256 {
+	if *policy != "" && fmt.Sprintf("%x", sha256.Sum256(pickFile(*policy))) != policySHA256 {
 		return 3
 	}
 	q.Limits, q.BB, q.Neon = pickFile(*limits), pickFile(*bb), pickFile(*neon)
 	r := q.Pick()
+	r.Policy = policySHA256
 	r.PolicyVerified = *policy != "" // A supplied policy passed the digest check above.
 	if *asJSON {
 		if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
