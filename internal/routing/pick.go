@@ -101,17 +101,18 @@ type PickReceipt struct {
 // Targets are closed over the supported catalog subset. No model or option
 // supplied in telemetry can enter a receipt. A release changes this table only,
 // after review; the picker loads no routing catalog.
-type seat struct{ lab, provider, driver, model, option string }
+type seat struct{ lab, provider, driver, model, option, effort string }
 
 var (
-	astraSeat  = seat{"openai", "codex", "codex", "gpt-6.3-astra", "reasoningEffort"}
-	neonSeat   = seat{"google", "google_neon", "antigravity", "gemini-4-neon", "thought_level"}
-	sonnetSeat = seat{"anthropic", "claude", "claudeAgent", "claude-sonnet-5-6", "effort"}
-	fableSeat  = seat{"anthropic", "claude", "claudeAgent", "claude-fable-5-2", "effort"}
+	astraSeat = seat{"openai", "codex", "codex", "gpt-6.3-astra", "reasoningEffort", "high"}
+	neonSeat  = seat{"google", "google_neon", "antigravity", "gemini-4-neon", "thought_level", "high"}
+	// Sonnet 5.6 never runs above medium (mk-z0lht.5).
+	sonnetSeat = seat{"anthropic", "claude", "claudeAgent", "claude-sonnet-5-6", "effort", "medium"}
+	fableSeat  = seat{"anthropic", "claude", "claudeAgent", "claude-fable-5-2", "effort", "high"}
 	// Ratified policy names the Opus version for complex judgment, security and
 	// required independent reviews (mk-cc1kp). Move this seat only when that
 	// policy text moves; a new release alone does not.
-	policyOpusSeat = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-5", "effort"}
+	policyOpusSeat = seat{"anthropic", "claude", "claudeAgent", "claude-opus-5-5", "effort", "high"}
 )
 
 type preference struct {
@@ -196,7 +197,7 @@ func (r *PickReceipt) rank(order []preference) {
 		if r.Selected != nil && rank >= bandOrder[r.Selected.Band] {
 			continue
 		}
-		r.Selected = &PickTarget{s.lab, s.provider, s.driver, s.model, map[string]string{s.option: "high"}, h.Band}
+		r.Selected = &PickTarget{s.lab, s.provider, s.driver, s.model, map[string]string{s.option: s.effort}, h.Band}
 		r.Status, r.Reason, r.Fallback = "selected", "best_eligible", i != 0
 	}
 }

@@ -36,8 +36,13 @@ func checkClaudeSeats(t *testing.T, rolledBack bool) {
 			want = tc.previous
 		}
 		got := pickWithOnly("anthropic", PickRequest{Role: tc.role, ExcludeLab: tc.exclude})
-		if got == nil || got.Model != want || got.Lab != "anthropic" || got.Options["effort"] != "high" {
-			t.Errorf("%s: want %s at high, got %+v", tc.role, want, got)
+		// Sonnet 5.6 never runs above medium (mk-z0lht.5); every other seat is at high.
+		effort := "high"
+		if want == "claude-sonnet-5-6" {
+			effort = "medium"
+		}
+		if got == nil || got.Model != want || got.Lab != "anthropic" || got.Options["effort"] != effort {
+			t.Errorf("%s: want %s at %s, got %+v", tc.role, want, effort, got)
 		}
 	}
 }
@@ -47,7 +52,7 @@ func TestClaudeSeatForEveryRole(t *testing.T) { checkClaudeSeats(t, false) }
 func TestGeneralSeatsRollBackToPreviousRelease(t *testing.T) {
 	sonnet := sonnetSeat
 	t.Cleanup(func() { sonnetSeat = sonnet })
-	sonnetSeat.model = "claude-sonnet-5-5"
+	sonnetSeat.model, sonnetSeat.effort = "claude-sonnet-5-5", "high"
 	checkClaudeSeats(t, true)
 }
 
