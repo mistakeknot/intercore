@@ -121,17 +121,25 @@ func (r *Resolver) CanonicalModelIdentity(model string) (string, error) {
 // Gemini exactly as for every other family. Provider wrappers (google/) and
 // other spellings of the name fail closed like any unknown identity, and a
 // configured alias can map them to the official ID.
+//
+// The whole ID must be well formed. A bare prefix ("claude-"), a name with no
+// version ("claude-opus") or trailing text is not evidence of who wrote the work.
 func knownModelFamily(identity string) bool {
-	for _, prefix := range []string{"gpt-", "claude-", "kimi-", "kimi/", "gemini-"} {
-		if strings.HasPrefix(identity, prefix) {
-			return true
-		}
-	}
-	return false
+	return modelFamilyID.MatchString(identity)
 }
 
+var modelFamilyID = regexp.MustCompile(`^(?:` +
+	`claude-[a-z]+-[0-9]+(?:-[0-9]+)*|` + // claude-opus-5-6
+	`claude-[0-9]+(?:-[0-9]+)*-[a-z]+|` + // claude-3-5-sonnet
+	`gpt-[0-9]+[a-z]?(?:\.[0-9]+)*(?:-[a-z0-9]+)*|` + // gpt-6.3-astra, gpt-4o
+	`kimi[-/][a-z0-9]+(?:[./-][a-z0-9]+)*|` + // kimi-k3, kimi-code/k3
+	`gemini-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*` + // gemini-4-neon
+	`)$`)
+
 // ResolveDispatchRoleForProducer is the executable role contract. It pins
-// configured aliases and removes all same-model validators, including fallbacks.
+// configured aliases and removes every validator from the producer's lab, including
+// fallbacks. Other roles given a producer drop the producer's own
+// model, and every Google seat when the producer is Google's.
 // Legacy tier resolution remains unchanged for model-only consumers.
 func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (ResolvedDispatch, error) {
 	if err := r.cfg.validateRequiredCapabilities(); err != nil {
@@ -148,7 +156,7 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	if review && producer == "" {
 		return ResolvedDispatch{}, fmt.Errorf("role %q requires --producer-identity", role)
 	}
-	producerDispatched := ""
+	producerDispatched, producerLab := "", ""
 	if producer != "" {
 		var err error
 		producerDispatched, err = r.resolveDispatchedModel(producer)
@@ -158,6 +166,9 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		identity, err := r.CanonicalModelIdentity(producer)
 		if err != nil {
 			return ResolvedDispatch{}, fmt.Errorf("producer: %w", err)
+		}
+		if producerLab = r.cfg.modelLabFor(producerDispatched, identity); producerLab == "" {
+			return ResolvedDispatch{}, fmt.Errorf("producer: model %q has no known lab", identity)
 		}
 		resolved.ProducerIdentity, resolved.ProducerModel = producer, identity
 	}
@@ -189,26 +200,37 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 		if candidate.Profile.Role == "" {
 			candidate.Profile.Role = role
 		}
-		if producer != "" && identity == resolved.ProducerModel {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_model_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_model_conflict"
+		// No review seat may come from the producer's lab, whatever the model,
+		// version or position in the chain. Ratified fleet policy allows no
+		// same-lab fallback, so a chain with nothing else left holds. For Google
+		// work the rule already covered every role given a producer.
+		if producer != "" {
+			reason := ""
+			if identity == resolved.ProducerModel {
+				reason = "producer_model_conflict"
+			} else if review || producerLab == LabGoogle {
+				lab := r.cfg.modelLabFor(candidate.Profile.Model, identity)
+				if lab == "" {
+					return ResolvedDispatch{}, fmt.Errorf("profile %q: model %q has no known lab", candidate.ProfileRef, identity)
+				}
+				if lab == producerLab {
+					reason = "producer_lab_conflict"
+				}
 			}
-			continue
-		}
-		// A Gemini producer is never reviewed by any Google seat, not only the
-		// same model: the Gemini line is one lab's output, and the review tool
-		// treats lab independence as the point for it.
-		if producer != "" && r.cfg.modelLabFor(producerDispatched, resolved.ProducerModel) == LabGoogle && r.cfg.modelLabFor(candidate.Profile.Model, identity) == LabGoogle {
-			resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, "producer_lab_conflict"})
-			if i == 0 {
-				resolved.FallbackReason = "producer_lab_conflict"
+			if reason != "" {
+				resolved.Excluded = append(resolved.Excluded, ExcludedDispatchCandidate{candidate, reason})
+				if i == 0 {
+					resolved.FallbackReason = reason
+				}
+				continue
 			}
-			continue
 		}
 		eligible = append(eligible, candidate)
 	}
 	if len(eligible) == 0 {
+		if review {
+			return ResolvedDispatch{}, fmt.Errorf("role %q has no seat outside the lab of producer %q", role, producer)
+		}
 		return ResolvedDispatch{}, fmt.Errorf("role %q has no model distinct from producer %q", role, producer)
 	}
 	if producer != "" && slices.Contains(r.cfg.Dispatch.CrossLabFirst, role) {
@@ -227,7 +249,7 @@ func (r *Resolver) ResolveDispatchRoleForProducer(role, producer string) (Resolv
 	resolved.ProfileRef, resolved.Profile = eligible[0].ProfileRef, eligible[0].Profile
 	resolved.FallbackChain = eligible[1:]
 	if review {
-		resolved.ValidatorRelationship = "different-model"
+		resolved.ValidatorRelationship = "different-lab"
 	}
 	return resolved, nil
 }
@@ -254,9 +276,10 @@ func modelLab(identity string) string {
 }
 
 // crossLabFirst stably moves candidates from a frontier lab other than the
-// producer's ahead of the rest, so a review role reaches another lab before a
-// same-lab seat. Non-frontier labs keep their policy position. Policy order is
-// otherwise preserved, and a nil reorder means the order did not change.
+// producer's ahead of the rest, so a review role reaches a frontier lab before a
+// smaller one. Same-lab seats are already gone from review roles. Non-frontier
+// labs keep their policy position. Policy order is otherwise preserved, and a
+// nil reorder means the order did not change.
 func (r *Resolver) crossLabFirst(eligible []DispatchCandidate, producerDispatched, producerModel string) ([]DispatchCandidate, *CandidateReorder) {
 	producerLab := r.cfg.modelLabFor(producerDispatched, producerModel)
 	if producerLab == "" {

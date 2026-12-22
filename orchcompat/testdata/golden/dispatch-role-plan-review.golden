@@ -58,7 +58,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -72,21 +88,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -110,7 +112,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -124,21 +142,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -166,7 +170,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -180,32 +200,10 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "high",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "effort_floors_applied": [
     {
       "profile_ref": "review-opus",
-      "reasons": [
-        "foundational-invariants"
-      ],
-      "from": "medium",
-      "to": "high"
-    },
-    {
-      "profile_ref": "review-astra",
       "reasons": [
         "foundational-invariants"
       ],
@@ -240,7 +238,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -254,21 +268,7 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
   "policy_hash": "76fffa83d5b35be3c8030ba75a79f61beacb2540851366b81ff149d6a979af4e",
   "policy_profile": "default",
@@ -296,7 +296,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -310,32 +326,10 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "high",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "effort_floors_applied": [
     {
       "profile_ref": "review-opus",
-      "reasons": [
-        "difficult-verification"
-      ],
-      "from": "medium",
-      "to": "high"
-    },
-    {
-      "profile_ref": "review-astra",
       "reasons": [
         "difficult-verification"
       ],
@@ -370,7 +364,23 @@ exit: 0
 {
   "producer_identity": "gpt-6.1-sol",
   "producer_model": "gpt-6.1-sol",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
+  "excluded": [
+    {
+      "profile_ref": "review-astra",
+      "profile": {
+        "model_identity": "gpt-6-astra",
+        "role": "plan-review",
+        "backend": "codex",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "minimum_codex_version": "0.153.1",
+        "description": "Cross-lab reviewer for Claude-authored plans"
+      },
+      "reason": "producer_lab_conflict"
+    }
+  ],
   "requested_role": "plan-review",
   "profile_ref": "review-opus",
   "profile": {
@@ -384,32 +394,10 @@ exit: 0
       "review-astra"
     ]
   },
-  "fallback_chain": [
-    {
-      "profile_ref": "review-astra",
-      "profile": {
-        "model_identity": "gpt-6-astra",
-        "role": "plan-review",
-        "backend": "codex",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "high",
-        "service_tier": "standard",
-        "minimum_codex_version": "0.153.1",
-        "description": "Cross-lab reviewer for Claude-authored plans"
-      }
-    }
-  ],
+  "fallback_chain": [],
   "effort_floors_applied": [
     {
       "profile_ref": "review-opus",
-      "reasons": [
-        "capability-failure"
-      ],
-      "from": "medium",
-      "to": "high"
-    },
-    {
-      "profile_ref": "review-astra",
       "reasons": [
         "capability-failure"
       ],
@@ -443,7 +431,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -498,7 +486,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -557,7 +545,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -626,7 +614,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -685,7 +673,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {
@@ -754,7 +742,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "fallback_reason": "producer_model_conflict",
   "excluded": [
     {

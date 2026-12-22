@@ -6,7 +6,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -41,6 +41,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -102,22 +119,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -125,15 +126,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -412,7 +411,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -447,6 +446,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -508,22 +524,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "high",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -531,15 +531,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "effort_floors_applied": [
@@ -553,14 +551,6 @@ exit: 0
     },
     {
       "profile_ref": "validation-sol",
-      "reasons": [
-        "foundational-invariants"
-      ],
-      "from": "medium",
-      "to": "high"
-    },
-    {
-      "profile_ref": "validation-sonnet",
       "reasons": [
         "foundational-invariants"
       ],
@@ -835,7 +825,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -870,6 +860,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -931,22 +938,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -954,15 +945,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "policy_source": "<SANDBOX>/plugin/config/routing.yaml",
@@ -1241,7 +1230,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -1276,6 +1265,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -1337,22 +1343,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -1360,15 +1350,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "effort_floors_exempted": [
@@ -1641,7 +1629,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -1676,6 +1664,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -1737,22 +1742,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "high",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -1760,15 +1749,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "effort_floors_applied": [
@@ -1782,14 +1769,6 @@ exit: 0
     },
     {
       "profile_ref": "validation-sol",
-      "reasons": [
-        "capability-failure"
-      ],
-      "from": "medium",
-      "to": "high"
-    },
-    {
-      "profile_ref": "validation-sonnet",
       "reasons": [
         "capability-failure"
       ],
@@ -2064,7 +2043,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -2099,6 +2078,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -2160,22 +2156,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "high",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -2183,15 +2163,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "effort_floors_applied": [
@@ -2205,14 +2183,6 @@ exit: 0
     },
     {
       "profile_ref": "validation-sol",
-      "reasons": [
-        "foundational-invariants"
-      ],
-      "from": "medium",
-      "to": "high"
-    },
-    {
-      "profile_ref": "validation-sonnet",
       "reasons": [
         "foundational-invariants"
       ],
@@ -2252,7 +2222,7 @@ exit: 0
 {
   "producer_identity": "claude-opus-5-5",
   "producer_model": "claude-opus-5-5",
-  "validator_relationship": "different-model",
+  "validator_relationship": "different-lab",
   "excluded": [
     {
       "profile_ref": "crosslab-opus",
@@ -2287,6 +2257,23 @@ exit: 0
         "description": "Independent validator for Codex-produced work"
       },
       "reason": "producer_model_conflict"
+    },
+    {
+      "profile_ref": "validation-sonnet",
+      "profile": {
+        "model_identity": "claude-sonnet-5-5",
+        "role": "validation",
+        "backend": "claude",
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "service_tier": "standard",
+        "fallbacks": [
+          "validation-sol",
+          "validation-kimi"
+        ],
+        "description": "Validation fallback when Opus is unavailable or is the producer"
+      },
+      "reason": "producer_lab_conflict"
     }
   ],
   "requested_role": "cross-lab-review",
@@ -2348,22 +2335,6 @@ exit: 0
         ],
         "description": "Cross-provider validation fallback"
       }
-    },
-    {
-      "profile_ref": "validation-sonnet",
-      "profile": {
-        "model_identity": "claude-sonnet-5-5",
-        "role": "validation",
-        "backend": "claude",
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "medium",
-        "service_tier": "standard",
-        "fallbacks": [
-          "validation-sol",
-          "validation-kimi"
-        ],
-        "description": "Validation fallback when Opus is unavailable or is the producer"
-      }
     }
   ],
   "cross_lab_reorder": {
@@ -2371,15 +2342,13 @@ exit: 0
       "crosslab-sol",
       "crosslab-astra",
       "validation-kimi",
-      "validation-sol",
-      "validation-sonnet"
+      "validation-sol"
     ],
     "to": [
       "crosslab-sol",
       "crosslab-astra",
       "validation-sol",
-      "validation-kimi",
-      "validation-sonnet"
+      "validation-kimi"
     ]
   },
   "effort_floors_exempted": [

@@ -97,6 +97,7 @@ func SupportedCapabilities() []string {
 		"dispatch_models",
 		"forbidden_model_enforcement",
 		"model_aliases",
+		"producer_lab_exclusion",
 		"role_effort_minimums",
 	}
 }

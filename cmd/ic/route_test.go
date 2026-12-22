@@ -586,6 +586,7 @@ func TestRouteCapabilitiesJSONAndText(t *testing.T) {
 		"dispatch_models",
 		"forbidden_model_enforcement",
 		"model_aliases",
+		"producer_lab_exclusion",
 		"role_effort_minimums",
 	}
 
@@ -631,7 +632,7 @@ func TestRouteCapabilitiesJSONAndText(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("code=%d, output=%s", code, out)
 		}
-		want := "dispatch_models\nforbidden_model_enforcement\nmodel_aliases\nrole_effort_minimums\n"
+		want := "dispatch_models\nforbidden_model_enforcement\nmodel_aliases\nproducer_lab_exclusion\nrole_effort_minimums\n"
 		if string(out) != want {
 			t.Fatalf("text output = %q, want %q", string(out), want)
 		}

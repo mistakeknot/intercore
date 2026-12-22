@@ -361,18 +361,6 @@ job agent_type=codex status=pending
   "BudgetQuerier": null,
   "Decision": {
     "classification_reasons": [],
-    "cross_lab_reorder": {
-      "from": [
-        "validation-sonnet",
-        "validation-sol",
-        "validation-kimi"
-      ],
-      "to": [
-        "validation-sol",
-        "validation-sonnet",
-        "validation-kimi"
-      ]
-    },
     "decision_context": {
       "available_models": null,
       "rationale": "",
@@ -396,9 +384,7 @@ job agent_type=codex status=pending
         },
         "profile_ref": "validation-opus",
         "reason": "producer_model_conflict"
-      }
-    ],
-    "fallback_chain": [
+      },
       {
         "profile": {
           "backend": "claude",
@@ -413,8 +399,11 @@ job agent_type=codex status=pending
           "role": "validation",
           "service_tier": "standard"
         },
-        "profile_ref": "validation-sonnet"
-      },
+        "profile_ref": "validation-sonnet",
+        "reason": "producer_lab_conflict"
+      }
+    ],
+    "fallback_chain": [
       {
         "profile": {
           "backend": "kimi",
@@ -454,7 +443,7 @@ job agent_type=codex status=pending
     "profile_ref": "validation-sol",
     "requested_role": "validation",
     "review_requirement": "existing-gates",
-    "validator_relationship": "different-model"
+    "validator_relationship": "different-lab"
   },
   "DispatchSH": "<SANDBOX>/plugin/scripts/dispatch.sh",
   "Model": "gpt-6.1-sol",
